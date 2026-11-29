@@ -225,7 +225,7 @@ export function weekNote(input: {
     const a = sum(now), b = sum(before);
     const move = b > 0 ? Math.round((100 * (a - b)) / b) : null;
     lines.push({
-      text: `${whole(a)} views in the newest 7 days of numbers${move === null ? "" : move === 0 ? ", level with the 7 before" : `, ${move > 0 ? "up" : "down"} ${Math.abs(move)}% on the 7 before`}, and ${subs >= 0 ? `${whole(subs)} subscribers gained` : `${whole(-subs)} subscribers lost`}.`,
+      text: `${whole(a)} views in the newest 7 days of numbers${move === null ? "" : move === 0 ? ", level with the 7 before" : `, ${move > 0 ? "up" : "down"} ${Math.abs(move)}% on the 7 before`}, and ${subs >= 0 ? `${whole(subs)} ${subs === 1 ? "subscriber" : "subscribers"} gained` : `${whole(-subs)} ${subs === -1 ? "subscriber" : "subscribers"} lost`}.`,
     });
   }
 
