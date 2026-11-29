@@ -371,6 +371,57 @@ describe("growth", () => {
     expect(scriptText({ hook: " Hi ", concept: null, outline: "Beat 1" })).toBe(scriptKeyText(" Hi ", null, "Beat 1"));
   });
 
+  it("writes the daily check-in: a quote from the owner's own lines, today, and the week ahead", async () => {
+    const { greeting, dateLabel, quoteOfTheDay, todayLines, weekLines } = await import("../src/lib/checkin.ts");
+    expect([greeting(7), greeting(13), greeting(20)]).toEqual(["Good morning", "Good afternoon", "Good evening"]);
+    expect(dateLabel("2026-11-29")).toBe("Sunday, November 29");
+    // The quote: the same all day, a new one the next, every line once before any repeats; to-do lists are not quotes.
+    const notes = [
+      { id: "a", source: "My content notes", topic: "Titles", text: "Two emotions in one title are the best.", created_at: "2026-11-19" },
+      { id: "b", source: "Notes from my drive", topic: null, created_at: "2026-11-26",
+        text: "Drive notes, Nov 26\n- [ ] Look at Witcher 3\n\nThe goal is to have fun\n- It's just about starting" },
+      { id: "c", source: "My content notes", topic: "Streams", text: "Streams aren't aimed at reach.\nThey're aimed at engagement.", created_at: "2026-11-29" },
+    ];
+    const week = ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"].map((d) => quoteOfTheDay(notes, d));
+    expect(new Set(week.slice(0, 3).map((q) => q!.lines[0])).size).toBe(3);
+    expect(week[3]).toEqual(week[0]);
+    expect(week.flatMap((q) => q!.lines).some((l) => /Witcher/.test(l))).toBe(false);
+    expect(week.find((q) => q!.lines[0] === "The goal is to have fun")).toEqual({ lines: ["The goal is to have fun", "It's just about starting"], from: "Notes from my drive" });
+    expect(week.find((q) => q!.lines[0].startsWith("Two"))!.from).toBe("My content notes · Titles");
+    expect(quoteOfTheDay([], "2026-11-29")).toBeNull();
+    // Today: the video due soonest with its next step, anything else due, the swings, and uploads owed.
+    const making = [
+      { id: "m1", title: "Merchant Items", target_date: "2026-12-04", status: "editing" as const },
+      { id: "l1", title: "Lobber", target_date: "2026-11-28", status: "editing" as const },
+      { id: "i1", title: "Invader Loot", target_date: "2026-12-11", status: "scripting" as const },
+    ];
+    const nextOf = (i: { id: string }) => ({ text: "Make the thumbnail and add it.", href: `#/ideas?edit=${i.id}&open=thumbnail` });
+    const lines = todayLines({
+      today: "2026-11-29", making: [making[1], making[0], making[2]], nextOf, swingsDone: 1, swingsTotal: 4,
+      rhythm: [{ label: "a video", late: true, dueToday: false, since: 86 }, { label: "a Short", late: false, dueToday: false, since: 1 }],
+    });
+    expect(lines.map((l) => l.text)).toEqual([
+      "Lobber: Make the thumbnail and add it.",
+      "Daily idea swings: 1 of 4 done",
+      "By your upload rhythm, due now: a video (86 days since the last)",
+    ]);
+    expect(lines[0]).toMatchObject({ note: "1 day late", href: "#/ideas?edit=l1&open=thumbnail" });
+    const both = todayLines({ today: "2026-12-04", making: [making[0], making[1]], nextOf, swingsDone: 4, swingsTotal: 4, rhythm: [] });
+    expect(both.map((l) => l.text)).toEqual(["Merchant Items: Make the thumbnail and add it.", "Also due: Lobber"]);
+    expect(todayLines({ today: "2026-11-29", making: [], nextOf, swingsDone: 4, swingsTotal: 4, rhythm: [] })[0].href).toBe("#/ideas");
+    // The week: a line per day; with nothing dated, it says so and names what comes next.
+    const goals = [{ title: "A long-form video with 50,000 views", due_on: "2026-12-31" }, { title: "Land my first sponsor", due_on: null }];
+    expect(weekLines({ today: "2026-11-29", ideas: making, goals })).toEqual([
+      { text: "Merchant Items is due", href: "#/ideas?edit=m1", note: "Fri, Dec 4" },
+    ]);
+    const twoDue = weekLines({ today: "2026-11-29", ideas: [making[0], { ...making[1], target_date: "2026-12-04" }], goals });
+    expect(twoDue[0].text).toBe("Merchant Items and Lobber are due");
+    expect(weekLines({ today: "2026-12-12", ideas: making, goals })).toEqual([
+      { text: "Nothing has a date in the next 7 days." },
+      { text: "Next after that: Goal: A long-form video with 50,000 views, Dec 31", href: "#/goals" },
+    ]);
+  });
+
   it("says what share of a video's views were engaged", async () => {
     const { engagedShare } = await import("../src/lib/stats.ts");
     expect(engagedShare(2653, 405)).toBe(15);

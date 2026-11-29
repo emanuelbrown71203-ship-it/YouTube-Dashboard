@@ -6,6 +6,7 @@ import { FollowUpsWaiting } from "./Suggested.tsx";
 import { FindBox } from "./Find.tsx";
 import { MakingNow } from "./MakingNow.tsx";
 import { SwingsLine } from "./Swings.tsx";
+import { CheckInLine, DailyCheckIn, useCheckIn } from "./CheckIn.tsx";
 import { BarList, Sparkline, Timeline, type UploadPin } from "../components/Timeline.tsx";
 import { Delta, ErrorNote, Fold, FormatTag, Loading, Mult, Segmented, Thumb } from "../components/ui.tsx";
 import { ago, compact, day, FORMAT_PLURAL, hours, signed, whole } from "../lib/format.ts";
@@ -54,6 +55,8 @@ export function Overview({ view }: { view: "home" | "stats" }) {
   const reports = useReports();
   const connection = useConnection();
   const runs = useSyncRuns();
+  // The first time Home opens each day it is the daily check-in, until "Start my day".
+  const checkin = useCheckIn();
 
   const period = useMemo(() => splitPeriod(daily.data ?? [], range), [daily.data, range]);
   const cur = useMemo(() => totals(period.current), [period]);
@@ -75,6 +78,14 @@ export function Overview({ view }: { view: "home" | "stats" }) {
     [videos.data, period.from],
   );
 
+  if (home && checkin.open) {
+    return (
+      <>
+        <div className="page-head"><h1>Home</h1></div>
+        <DailyCheckIn onStart={() => { checkin.start(); window.scrollTo(0, 0); }} />
+      </>
+    );
+  }
   if (daily.isLoading || videos.isLoading) return <Loading label="Loading your numbers" />;
   if (daily.error) return <ErrorNote error={daily.error} retry={() => void daily.refetch()} />;
 
@@ -100,7 +111,7 @@ export function Overview({ view }: { view: "home" | "stats" }) {
         {home ? null : <Segmented label="Time range" value={range} options={RANGES} onChange={setRange} />}
       </div>
       {home ? null : <Tabs label="Stats" base="/stats" current="" tabs={STATS_TABS} />}
-      {home ? <><RunBand /><MakingNow where="home" /><SwingsLine /><div style={{ marginBottom: 18 }}><FindBox /></div></> : null}
+      {home ? <><CheckInLine onOpen={() => { checkin.reopen(); window.scrollTo(0, 0); }} /><RunBand /><MakingNow where="home" /><SwingsLine /><div style={{ marginBottom: 18 }}><FindBox /></div></> : null}
 
       {connection.data?.connection_error ? (
         <div className="notice error" role="alert">

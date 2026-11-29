@@ -179,6 +179,8 @@ export function weekNote(input: {
   topIdea?: { title: string; id: string; score: number } | null;
   /** The upload rhythm sits in the same card and already says how long it has been. */
   rhythmShown?: boolean;
+  /** Say what is next (false where the dated videos are listed already, as in the daily check-in). */
+  next?: boolean;
 }): NoteLine[] {
   const { videos, daily, ideas, today } = input;
   const lines: NoteLine[] = [];
@@ -228,6 +230,7 @@ export function weekNote(input: {
   }
 
   // 4. What is next: a planned idea, else the best-scoring one, and the goal closest to done.
+  if (input.next === false) return lines;
   const next = ideas.filter((i) => i.target_date && i.target_date >= today && i.status !== "published")
     .sort((a, b) => (a.target_date ?? "").localeCompare(b.target_date ?? ""))[0];
   if (next) {

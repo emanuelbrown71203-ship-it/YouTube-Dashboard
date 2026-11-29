@@ -413,7 +413,20 @@ free and the owner has said to use them whenever a score needs them.
   fits none of them, give it a section of its own. Never tuck it under
   whichever section is handy.
 - **Show what's next, fold the rest.** The owner has ADHD and said the app
-  was "a bit much"; they asked it to "show me what's next". Home opens on
+  was "a bit much"; they asked it to "show me what's next". The first time
+  Home opens each day it shows only the daily check-in (`src/pages/CheckIn.tsx`,
+  `src/lib/checkin.ts`): a greeting and the date, a quote of the day, Today
+  (the video due soonest with its next step and link, anything else due or
+  late, the daily swings until done, uploads the owner's rhythm says are
+  due), This week (dated videos and goals a line per day, or the next dated
+  thing after the week) and Your channel (`weekNote` with `next: false`).
+  The quote is one of the owner's own lines to remember (`quoteOfTheDay`: a
+  part of one written in parts, to-do parts left out), the same all day on
+  every device and every line once before any repeats; never invent or
+  attribute a famous quote. "Start my day" folds it to one "Today's
+  check-in" line for the rest of the day (remembered in that browser), and
+  Home goes on as below. The owner asked for "a daily startup at the
+  beginning of the day ... a daily check-in every day". Then Home is
   "Making now" (`src/pages/MakingNow.tsx`): each video in production (picked,
   not out yet), due soonest first, with ONE next step (`nextStep` in
   `src/lib/nextStep.ts`: from its stage and what is written, the first

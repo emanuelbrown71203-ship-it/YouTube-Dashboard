@@ -1005,3 +1005,30 @@ button.nb-step { cursor: pointer; }
   .nb-sheet::before { left: 8px; width: 11px; background: radial-gradient(circle at 5.5px 5.5px, var(--page) 0 4px, var(--paper-edge) 4.5px 5px, transparent 5.5px) 0 0 / 11px 104px repeat-y; }
   .nb-turn-row .btn { white-space: normal; text-align: left; line-height: 1.2; }
 }
+
+/* The daily check-in: the first thing Home shows each day, until "Start my day". Plain and calm: the date,
+   one quote, then short lists. */
+.checkin { max-width: 640px; display: grid; gap: 22px; padding: 22px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.checkin-hello { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.checkin-date { margin-top: 2px; font-size: 24px; font-weight: 750; line-height: 1.2; }
+.checkin-label { font-size: 13px; font-weight: 700; color: var(--ink-2); margin: 0 0 8px; }
+.checkin-quote { margin: 0; padding: 14px 16px; border-left: 4px solid var(--spark); border-radius: 0 var(--radius-s) var(--radius-s) 0; background: var(--surface-2); }
+.checkin-quote blockquote { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.checkin-quote blockquote p + p { margin-top: 2px; }
+.checkin-from { margin-top: 8px; font-size: 13px; color: var(--ink-3); }
+.checkin-block ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; }
+.checkin-block li { border-top: 1px solid var(--line); }
+.checkin-block li:last-child { border-bottom: 1px solid var(--line); }
+.checkin-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 2px; color: var(--ink); text-decoration: none; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+.checkin-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.checkin-note { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.checkin-go-arrow { flex: none; font-size: 22px; line-height: 1; color: var(--ink-3); }
+@media (hover: hover) { a.checkin-row:hover { background: var(--surface-2); } }
+.checkin-go { justify-self: start; min-height: 46px; padding: 0 22px; font-size: 16px; }
+.checkin-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 8px 14px; margin: -6px 0 16px;
+  border: 1px solid var(--line); border-left: 4px solid var(--spark); border-radius: var(--radius-s); background: var(--surface); color: var(--ink);
+  font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.checkin-line .muted { font-weight: 500; }
+@media (max-width: 620px) { .checkin { padding: 18px 16px; } .checkin-go { justify-self: stretch; } }
