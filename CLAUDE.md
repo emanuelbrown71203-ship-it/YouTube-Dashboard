@@ -415,7 +415,11 @@ free and the owner has said to use them whenever a score needs them.
 - **Show what's next, fold the rest.** The owner has ADHD and said the app
   was "a bit much"; they asked it to "show me what's next". The first time
   Home opens each day it shows only the daily check-in (`src/pages/CheckIn.tsx`,
-  `src/lib/checkin.ts`): a greeting and the date, a quote of the day, Today
+  `src/lib/checkin.ts`): first, when YouTube is not feeding the dashboard
+  (the sign-in dropped, was never made, or no sync has worked for 36 hours),
+  a red warning saying since when nothing has updated, with "Fix it in
+  Settings" (`connectionWarning`; the owner missed a dropped sign-in for two
+  weeks while it hid under "Start my day"); then a greeting and the date, a quote of the day, Today
   (the video due soonest with its next step and link, anything else due or
   late, the daily swings until done, uploads the owner's rhythm says are
   due), This week (dated videos and goals a line per day, or the next dated

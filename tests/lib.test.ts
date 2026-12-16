@@ -422,6 +422,22 @@ describe("growth", () => {
     ]);
   });
 
+  it("opens the check-in with a warning when YouTube stops feeding the dashboard", async () => {
+    const { connectionWarning } = await import("../src/lib/checkin.ts");
+    const now = new Date("2026-12-16T08:00:00Z");
+    const dropped = connectionWarning({ youtube_connected: false, connection_error: "Google sign-in expired or was removed. Connect YouTube again in Settings." }, "2026-11-30T00:23:11Z", now);
+    expect(dropped).toEqual({ title: "YouTube is disconnected", lines: [
+      "Google sign-in expired or was removed. Connect YouTube again in Settings.",
+      "Nothing has updated since Nov 30: your numbers, idea scores and suggestions.",
+    ] });
+    expect(connectionWarning({ youtube_connected: false, connection_error: null }, null, now)?.title).toBe("YouTube is not connected");
+    // Connected, but no sync has worked for over a day and a half.
+    expect(connectionWarning({ youtube_connected: true, connection_error: null }, "2026-12-14T12:00:00Z", now)?.title).toBe("Your numbers have stopped updating");
+    // All well: a sync from this morning, or the connection not known yet.
+    expect(connectionWarning({ youtube_connected: true, connection_error: null }, "2026-12-16T06:23:00Z", now)).toBeNull();
+    expect(connectionWarning(undefined, null, now)).toBeNull();
+  });
+
   it("says what share of a video's views were engaged", async () => {
     const { engagedShare } = await import("../src/lib/stats.ts");
     expect(engagedShare(2653, 405)).toBe(15);

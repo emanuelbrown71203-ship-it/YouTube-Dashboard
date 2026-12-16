@@ -8,7 +8,7 @@
 
 import { notePages, type NoteLike } from "./notebook.ts";
 import { day } from "./format.ts";
-import type { Idea } from "./types.ts";
+import type { Connection, Idea } from "./types.ts";
 
 export interface CheckLine { text: string; href?: string; note?: string }
 
@@ -127,4 +127,29 @@ export function weekLines(input: {
     href: list[0].href,
     note: `${weekday(date)}, ${day(date)}`,
   }));
+}
+
+/**
+ * The warning that opens the check-in when YouTube is not feeding the dashboard: the sign-in dropped (Google
+ * refused it), it was never made, or it is connected but nothing has synced for over a day and a half (the
+ * sync runs every 6 hours). Says since when, so the owner knows everything below is stale. Null when all is well.
+ * The owner missed a dropped connection for two weeks while the check-in hid the notice under "Start my day".
+ */
+export function connectionWarning(
+  conn: Pick<Connection, "youtube_connected" | "connection_error"> | undefined,
+  lastSync: string | null,
+  now: Date,
+): { title: string; lines: string[] } | null {
+  if (!conn) return null;
+  const since = lastSync ? `Nothing has updated since ${day(lastSync)}: your numbers, idea scores and suggestions.` : null;
+  if (conn.connection_error) {
+    return { title: "YouTube is disconnected", lines: [conn.connection_error, ...(since ? [since] : [])] };
+  }
+  if (!conn.youtube_connected) {
+    return { title: "YouTube is not connected", lines: ["Connect it in Settings so your numbers update on their own.", ...(since ? [since] : [])] };
+  }
+  if (lastSync && now.getTime() - Date.parse(lastSync) > 36 * 3_600_000) {
+    return { title: "Your numbers have stopped updating", lines: [`The last sync that worked was ${day(lastSync)}.`, "Open Settings and tap Sync now to see what is wrong."] };
+  }
+  return null;
 }

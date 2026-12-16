@@ -5,9 +5,9 @@
 
 import { useMemo, useState } from "react";
 import { Loading } from "../components/ui.tsx";
-import { type CheckLine, dateLabel, greeting, quoteOfTheDay, todayLines, weekLines } from "../lib/checkin.ts";
+import { type CheckLine, connectionWarning, dateLabel, greeting, quoteOfTheDay, todayLines, weekLines } from "../lib/checkin.ts";
 import { useGoals } from "../lib/growth.ts";
-import { useDaily, useIdeas, useVideos } from "../lib/hooks.ts";
+import { useConnection, useDaily, useIdeas, useSyncRuns, useVideos } from "../lib/hooks.ts";
 import { makingOrder, nextStep } from "../lib/nextStep.ts";
 import { weekNote } from "../lib/pulse.ts";
 import { rhythmStatus } from "../lib/rhythm.ts";
@@ -42,7 +42,11 @@ export function DailyCheckIn({ onStart }: { onStart: () => void }) {
   const videos = useVideos();
   const goals = useGoals();
   const daily = useDaily();
+  const connection = useConnection();
+  const runs = useSyncRuns();
   const today = localDay();
+  const lastOk = runs.data?.find((r) => r.status === "ok" || r.status === "partial");
+  const warning = connectionWarning(connection.data, lastOk ? lastOk.finished_at ?? lastOk.started_at : null, new Date());
 
   const brief = useMemo(() => {
     const all = ideas.data ?? [];
@@ -71,6 +75,13 @@ export function DailyCheckIn({ onStart }: { onStart: () => void }) {
   if (ideas.isLoading || notes.isLoading || videos.isLoading) return <Loading label="Getting your day ready" />;
   return (
     <section className="checkin" aria-label="Daily check-in">
+      {warning ? (
+        <div className="checkin-alert" role="alert">
+          <p className="checkin-alert-title">{warning.title}</p>
+          {warning.lines.map((l) => <p key={l}>{l}</p>)}
+          <a className="btn btn-primary" href="#/settings">Fix it in Settings</a>
+        </div>
+      ) : null}
       <header>
         <p className="checkin-hello">{greeting(new Date().getHours())}</p>
         <h2 className="checkin-date">{dateLabel(today)}</h2>

@@ -1032,3 +1032,6 @@ button.nb-step { cursor: pointer; }
 }
 .checkin-line .muted { font-weight: 500; }
 @media (max-width: 620px) { .checkin { padding: 18px 16px; } .checkin-go { justify-self: stretch; } }
+.checkin-alert { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--bad); border-left-width: 4px; border-radius: var(--radius-s); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); line-height: 1.45; }
+.checkin-alert-title { font-size: 17px; font-weight: 750; color: var(--bad); }
+.checkin-alert .btn { justify-self: start; margin-top: 8px; }
