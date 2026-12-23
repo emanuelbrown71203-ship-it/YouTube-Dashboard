@@ -358,9 +358,20 @@ free and the owner has said to use them whenever a score needs them.
   The upgrade swing shows one idea whose best score is in the 70s (plain
   ideas before ones being made, a different one each day, "Pick another
   idea" swaps it; `pickUpgrade`), then the levers as big cards, then the
-  better title; it keeps the old title in Other titles and notes the lever
-  in the idea's notes. After a save, a big tick, then the next swing slides
-  in by itself (`nextSwing`); the swing on screen stays put until then. Four
+  better title with the upgrade before and after right under it (the old
+  title struck through, its game, and "Your history" moving as they type;
+  "Recommended" says it waits for the new title's YouTube check). A title
+  that names another of their games offers to move the idea there, and
+  Change picks any game (the owner once turned a Poppy Playtime idea into a
+  Valheim one and it stayed filed under Poppy Playtime). It keeps the old
+  title in Other titles and adds a line to the idea's notes with the levers,
+  the old title and the old game (`upgradeNote`, read back by `upgradeOf`).
+  Once saved, the before and after stays on screen until they tap Next (the
+  owner asked that the upgrade "actually show what the upgraded swing looks
+  like"); after the other swings, a big tick, then the next swing slides in
+  by itself (`nextSwing`); the swing on screen stays put until then. Tapping
+  a swing already done today shows what it made (an upgrade before and
+  after) with "Write another" or "Upgrade another". Four
   bars on top show what is done and jump to any swing; after the fourth, an
   "All done" card lists what was written. What is half-typed and when each
   timer began are kept in that browser for the day, so leaving mid-swing

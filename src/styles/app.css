@@ -1087,5 +1087,27 @@ button.nb-step { cursor: pointer; }
 .sw-list { width: 100%; margin: 0; padding: 0; list-style: none; text-align: left; }
 .sw-list li { display: grid; gap: 2px; padding: 12px 2px; border-top: 1px solid var(--line); line-height: 1.35; overflow-wrap: anywhere; }
 .sw-list li span.muted { font-size: 13px; font-weight: 600; }
-@media (prefers-reduced-motion: reduce) { .sw-step, .sw-tick { animation: none; } .sw-timer-fill, .sw-bar-line, .sw-dots span { transition: none; } }
+/* An upgrade, before and after. */
+.sw-ba { display: grid; gap: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; }
+.sw-ba-row { display: grid; gap: 6px; padding: 14px 16px; }
+.sw-ba-row + .sw-ba-row { border-top: 1px solid var(--line); }
+.sw-ba-row.now { background: var(--accent-soft); }
+.sw-ba-label { font-size: 12.5px; font-weight: 700; color: var(--ink-3); }
+.sw-ba-title { font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.sw-ba-title.was { font-weight: 500; color: var(--ink-2); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-3) 70%, transparent); }
+.sw-ba-scores { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.sw-moved b { font-size: 15px; }
+.sw-moved .up { font-weight: 700; color: var(--good); }
+.sw-moved .down { font-weight: 700; color: var(--bad); }
+.sw-ba-game { font-size: 14px; color: var(--ink-2); }
+.sw-upgraded { animation: sw-in .3s ease-out; }
+.sw-done-item { display: grid; gap: 10px; }
+.sw-done-meta { display: grid; gap: 8px; justify-items: start; }
+.sw-game-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 15px; overflow-wrap: anywhere; }
+.sw-suggest { display: block; width: 100%; padding: 12px 14px; border: 1.5px dashed var(--accent); border-radius: 12px; background: var(--accent-soft); color: var(--ink); font: inherit; font-size: 15px; line-height: 1.4; text-align: left; cursor: pointer; }
+.sw-was-game { font-size: 13.5px; color: var(--ink-3); }
+.sw-upgraded-head { display: flex; align-items: center; gap: 14px; }
+.sw-tick.small { flex: none; width: 52px; height: 52px; font-size: 28px; }
+.sw-was { font-size: 13.5px; color: var(--ink-3); text-decoration: line-through; }
+@media (prefers-reduced-motion: reduce) { .sw-step, .sw-tick, .sw-upgraded { animation: none; } .sw-timer-fill, .sw-bar-line, .sw-dots span { transition: none; } }
 @media (max-width: 620px) { .sw-card { padding: 18px 16px; border-radius: 16px; } .sw-prompt { font-size: 22px; } }

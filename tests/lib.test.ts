@@ -497,7 +497,20 @@ describe("growth", () => {
   });
 
   it("reads the daily idea swings from the owner's own template, and picks today's idea to upgrade", async () => {
-    const { parseSwings, pickUpgrade, streak, doneOn, bestScore, nextSwing, swingHint, timeLeft } = await import("../src/lib/swings.ts");
+    const { parseSwings, pickUpgrade, streak, doneOn, bestScore, nextSwing, swingHint, timeLeft, upgradeNote, upgradeOf } = await import("../src/lib/swings.ts");
+    // An upgrade keeps its before and after in the idea's notes, so it can be shown again later.
+    const line = upgradeNote("2026-12-23", ["Proven hook", "Stakes in one line"], "Can AI Stop Me From Beating Elden Ring", "Can 4 People With 0 Hours Beat Elden Ring? One death ends it");
+    expect(line).toBe('- Upgrade swing (2026-12-23): Proven hook; Stakes in one line. Was "Can AI Stop Me From Beating Elden Ring"');
+    const upgraded = { title: "Can 4 People With 0 Hours Beat Elden Ring? One death ends it", notes: `Older note\n${line}` };
+    expect(upgradeOf(upgraded, "2026-12-23")).toEqual({ before: "Can AI Stop Me From Beating Elden Ring", gameBefore: null, levers: ["Proven hook", "Stakes in one line"] });
+    expect(upgradeNote("2026-12-23", ["Big community"], "Same", "Same")).toBe("- Upgrade swing (2026-12-23): Big community");
+    expect(upgradeOf({ title: "Same", notes: "- Upgrade swing (2026-12-23): Big community" }, "2026-12-23")).toEqual({ before: null, gameBefore: null, levers: ["Big community"] });
+    expect(upgradeOf(upgraded, "2026-12-24")).toBeNull();
+    // A title with quotes in it, and a move to another game.
+    const moved = upgradeNote("2026-12-23", ["Proven hook"], 'Can I Beat "Every" Poppy Playtime Chapter?', "Can I Beat EVERY Valheim Biome In 24 Hours?", "Poppy Playtime", "Valheim");
+    expect(moved).toBe('- Upgrade swing (2026-12-23): Proven hook. Was "Can I Beat "Every" Poppy Playtime Chapter?". Moved from Poppy Playtime');
+    expect(upgradeOf({ title: "x", notes: moved }, "2026-12-23")).toEqual({ before: 'Can I Beat "Every" Poppy Playtime Chapter?', gameBefore: "Poppy Playtime", levers: ["Proven hook"] });
+    expect(upgradeNote("2026-12-23", ["Proven hook"], "A", "A", "Elden Ring", "Elden Ring")).toBe("- Upgrade swing (2026-12-23): Proven hook");
     // One swing after another, in the routine's order; after the last open one, round to any left.
     const order = ["full", "segment", "short", "upgrade"] as const;
     expect(nextSwing([...order], new Set())).toBe("full");

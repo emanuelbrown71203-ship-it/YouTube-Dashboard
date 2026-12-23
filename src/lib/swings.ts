@@ -130,3 +130,23 @@ export function swingHint(lines: string[]): { about: string[]; formula: string |
 /** Seconds left on a swing's timer that started at `startedAt`; never below 0. */
 export const timeLeft = (startedAt: number, minutes: number, now: number) =>
   Math.max(0, minutes * 60 - Math.floor((now - startedAt) / 1000));
+
+/**
+ * The line an upgrade swing adds to the idea's notes: the levers, the old title when it changed and the old
+ * game when it moved, so what the upgrade did can be shown again later.
+ */
+export function upgradeNote(day: string, levers: string[], before: string, after: string, gameBefore?: string | null, gameAfter?: string | null): string {
+  const was = before.trim() && before.trim() !== after.trim() ? `. Was "${before.trim()}"` : "";
+  const moved = gameBefore?.trim() && gameAfter !== undefined && gameBefore.trim() !== (gameAfter ?? "").trim() ? `. Moved from ${gameBefore.trim()}` : "";
+  return `- Upgrade swing (${day}): ${levers.join("; ") || "a sharper title"}${was}${moved}`;
+}
+
+/** What an upgrade swing on `day` did to an idea, read back from its line in the notes (the last one that day). */
+export function upgradeOf(idea: { title: string; notes: string | null }, day: string): { before: string | null; gameBefore: string | null; levers: string[] } | null {
+  const lines = (idea.notes ?? "").split("\n").filter((l) => l.startsWith(`- Upgrade swing (${day}): `));
+  const line = lines[lines.length - 1];
+  if (!line) return null;
+  const m = /^- Upgrade swing \([\d-]+\): (.*?)(?:\. Was "(.*?)")?(?:\. Moved from (.*))?$/.exec(line);
+  if (!m) return null;
+  return { before: m[2] ?? null, gameBefore: m[3] ?? null, levers: m[1] === "a sharper title" ? [] : m[1].split("; ") };
+}

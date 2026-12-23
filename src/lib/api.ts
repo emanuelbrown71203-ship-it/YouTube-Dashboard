@@ -221,7 +221,7 @@ const THUMB_COLUMNS = "id, idea_id, name, score, created_at";
 /** Daily idea swings done in the last two months (enough for "days in a row"). */
 export async function getSwings(): Promise<import("./swings.ts").SwingRow[]> {
   const since = new Date(Date.now() - 62 * 86_400_000).toISOString().slice(0, 10);
-  const { data, error } = await supabase.from("yt_swings").select("id, day, kind, idea_id, levers").is("trashed_at", null).gte("day", since).order("day", { ascending: false }).limit(500);
+  const { data, error } = await supabase.from("yt_swings").select("id, day, kind, idea_id, levers").is("trashed_at", null).gte("day", since).order("day", { ascending: false }).order("created_at", { ascending: false }).limit(500);
   fail(error);
   return (data ?? []) as unknown as import("./swings.ts").SwingRow[];
 }
