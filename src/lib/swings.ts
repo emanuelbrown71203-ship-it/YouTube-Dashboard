@@ -107,3 +107,26 @@ export function streak(rows: SwingRow[], today: string): number {
   }
   return n;
 }
+
+/** The next swing still to do today, in the routine's order, starting after `after` and wrapping round. */
+export function nextSwing(order: SwingKind[], done: Set<SwingKind>, after?: SwingKind): SwingKind | null {
+  const from = after ? order.indexOf(after) + 1 : 0;
+  return [...order.slice(from), ...order.slice(0, from)].find((k) => !done.has(k) && k !== after) ?? null;
+}
+
+/**
+ * A swing's points from the owner's template, sorted for the screen: what the swing is ("A whole game
+ * challenge"), its formula and its example, each shown in its own place on the first step.
+ */
+export function swingHint(lines: string[]): { about: string[]; formula: string | null; example: string | null } {
+  const pick = (word: string) => lines.find((l) => new RegExp(`^${word}\\s*:`, "i").test(l))?.replace(/^[^:]*:\s*/, "").trim() || null;
+  return {
+    about: lines.filter((l) => !/^(formula|example)\s*:/i.test(l)),
+    formula: pick("formula"),
+    example: pick("example"),
+  };
+}
+
+/** Seconds left on a swing's timer that started at `startedAt`; never below 0. */
+export const timeLeft = (startedAt: number, minutes: number, now: number) =>
+  Math.max(0, minutes * 60 - Math.floor((now - startedAt) / 1000));

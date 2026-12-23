@@ -497,7 +497,22 @@ describe("growth", () => {
   });
 
   it("reads the daily idea swings from the owner's own template, and picks today's idea to upgrade", async () => {
-    const { parseSwings, pickUpgrade, streak, doneOn, bestScore } = await import("../src/lib/swings.ts");
+    const { parseSwings, pickUpgrade, streak, doneOn, bestScore, nextSwing, swingHint, timeLeft } = await import("../src/lib/swings.ts");
+    // One swing after another, in the routine's order; after the last open one, round to any left.
+    const order = ["full", "segment", "short", "upgrade"] as const;
+    expect(nextSwing([...order], new Set())).toBe("full");
+    expect(nextSwing([...order], new Set(["full"] as const), "full")).toBe("segment");
+    expect(nextSwing([...order], new Set(["segment", "short"] as const), "upgrade")).toBe("full");
+    expect(nextSwing([...order], new Set(order), "upgrade")).toBeNull();
+    // The template's points, sorted: what it is, the formula, the example.
+    expect(swingHint(["A whole game challenge, beginning to credits", "Formula: [Big game] + [proven hook] + [twist]", "Example: Can 4 People Beat BG3?"])).toEqual({
+      about: ["A whole game challenge, beginning to credits"], formula: "[Big game] + [proven hook] + [twist]", example: "Can 4 People Beat BG3?",
+    });
+    expect(swingHint(["One moment"]).formula).toBeNull();
+    // The timer counts down from the swing's minutes and stops at zero.
+    expect(timeLeft(0, 5, 0)).toBe(300);
+    expect(timeLeft(0, 5, 61_500)).toBe(239);
+    expect(timeLeft(0, 2, 600_000)).toBe(0);
     const body = [
       "Full Game Swing (5 min)", "- A whole game challenge, beginning to credits", "- Formula: [Big game] + [proven hook] + [twist]", "",
       "Segmented Game Swing (6 min)", "- One act, isle, area or boss", "",

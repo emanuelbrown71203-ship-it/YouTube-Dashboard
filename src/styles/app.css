@@ -852,15 +852,6 @@ button.nav-link { border: 0; background: none; font-family: inherit; font-size: 
 .making-card.compact .making-title { font-size: 15px; }
 .making-next-link { display: block; text-align: left; padding: 0; color: var(--accent-strong); text-decoration: none; line-height: 1.4; overflow-wrap: anywhere; }
 
-/* Daily idea swings: one swing at a time, its timer, the owner's formula, and the boxes to write in. */
-.swing-steps { gap: 6px; margin-bottom: 12px; }
-.swing-card { display: grid; gap: 12px; }
-.swing-lines { margin: 0; padding-left: 18px; display: grid; gap: 3px; line-height: 1.4; overflow-wrap: anywhere; }
-.swing-clock { font-size: 20px; padding: 2px 10px; border-radius: 10px; background: var(--surface-2); }
-.swing-up { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--note-line); background: var(--note-bg); color: var(--note-ink); font-weight: 600; }
-.swing-idea { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--radius-s); background: var(--surface-2); }
-.swing-lever { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; line-height: 1.4; }
-.swing-lever input { width: 20px; height: 20px; flex: none; margin-top: 1px; }
 .swings-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; margin: -10px 0 18px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface); color: var(--ink); text-decoration: none; }
 
 /* The notebook: a plain sheet of paper per page, in the app's own font. Ruled lines sit only under the
@@ -1035,3 +1026,66 @@ button.nb-step { cursor: pointer; }
 .checkin-alert { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--bad); border-left-width: 4px; border-radius: var(--radius-s); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); line-height: 1.45; }
 .checkin-alert-title { font-size: 17px; font-weight: 750; color: var(--bad); }
 .checkin-alert .btn { justify-self: start; margin-top: 8px; }
+
+/* Daily idea swings: one card at a time with one box on it, a timer ring that starts with the swing, a
+   slide from card to card, and a big tick when a swing is saved. Plain and calm, big targets. */
+.sw { max-width: 560px; margin: 0 auto; display: grid; gap: 16px; }
+.sw-progress { display: grid; gap: 8px; }
+.sw-progress-top { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--ink-2); }
+.sw-progress-top strong { color: var(--ink); }
+.sw-bars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.sw-bar { display: grid; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: 12.5px; font-weight: 650; text-align: left; cursor: pointer; }
+.sw-bar-line { height: 8px; border-radius: 99px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2); transition: background .25s; }
+.sw-bar.done .sw-bar-line { background: var(--accent); box-shadow: none; }
+.sw-bar.now { color: var(--ink); }
+.sw-bar.now .sw-bar-line { box-shadow: inset 0 0 0 2px var(--accent); }
+.sw-bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-card { display: grid; gap: 16px; padding: 20px; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: 0 12px 32px -20px rgba(0, 0, 0, .35); }
+.sw-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sw-head-text { min-width: 0; }
+.sw-kicker { font-size: 14px; font-weight: 700; color: var(--ink-2); }
+.sw-dots { display: flex; gap: 6px; margin-top: 8px; }
+.sw-dots span { width: 8px; height: 8px; border-radius: 99px; background: var(--line-2); transition: width .25s, background .25s; }
+.sw-dots .past { background: var(--accent); }
+.sw-dots .now { width: 24px; background: var(--accent); }
+.sw-timer { position: relative; flex: none; width: 58px; height: 58px; }
+.sw-timer svg { display: block; width: 100%; height: 100%; }
+.sw-timer-track { fill: none; stroke: var(--surface-2); stroke-width: 4; }
+.sw-timer-fill { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; transition: stroke-dashoffset .5s linear; }
+.sw-timer span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13.5px; font-weight: 700; }
+.sw-timer.low .sw-timer-fill { stroke: var(--spark); }
+.sw-timer.up .sw-timer-track { stroke: var(--spark); }
+.sw-nudge { padding: 10px 14px; border-radius: 12px; background: var(--note-bg); color: var(--note-ink); font-size: 15px; font-weight: 600; }
+.sw-step { display: grid; gap: 14px; animation: sw-in .3s ease-out; }
+.sw-step.in-right { --sw-from: 32px; }
+.sw-step.in-left { --sw-from: -32px; }
+@keyframes sw-in { from { opacity: 0; transform: translateX(var(--sw-from, 32px)); } to { opacity: 1; transform: none; } }
+.sw-prompt { font-size: 24px; font-weight: 750; line-height: 1.2; overflow-wrap: anywhere; }
+.sw-sub { font-size: 15px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.sw-input { width: 100%; min-height: 58px; padding: 12px 16px; border-radius: 14px; font-size: 19px; }
+.sw-hint { display: grid; gap: 10px; padding: 14px 16px; border-radius: 14px; background: var(--surface-2); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.sw-hint-label { display: block; margin-bottom: 2px; font-size: 12.5px; font-weight: 700; color: var(--ink-3); }
+.sw-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.sw-choices.stacked { display: grid; }
+.sw-choice { min-height: 50px; padding: 10px 18px; border: 1.5px solid var(--line-2); border-radius: 14px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; font-weight: 650; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.sw-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.sw-choice.lever { display: grid; gap: 2px; }
+.sw-choice.lever span { font-size: 14px; font-weight: 500; line-height: 1.35; color: var(--ink-2); }
+.sw-recap { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.sw-idea { display: grid; gap: 6px; padding: 16px; border-radius: 14px; background: var(--surface-2); }
+.sw-idea-title { font-size: 18px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.sw-another { justify-self: start; padding-left: 0; }
+.sw-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sw-next { min-height: 50px; padding: 0 24px; font-size: 16px; }
+.sw-go { justify-self: stretch; min-height: 52px; font-size: 17px; }
+.sw-plan { margin: 0; padding: 0; list-style: none; }
+.sw-plan li { display: flex; justify-content: space-between; gap: 10px; padding: 13px 2px; border-top: 1px solid var(--line); font-size: 16px; }
+.sw-plan li:last-child { border-bottom: 1px solid var(--line); }
+.sw-saved { justify-items: center; padding-top: 28px; text-align: center; }
+.sw-tick { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 40px; font-weight: 800; animation: sw-pop .5s cubic-bezier(.2, 1.5, .4, 1); }
+@keyframes sw-pop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+.sw-list { width: 100%; margin: 0; padding: 0; list-style: none; text-align: left; }
+.sw-list li { display: grid; gap: 2px; padding: 12px 2px; border-top: 1px solid var(--line); line-height: 1.35; overflow-wrap: anywhere; }
+.sw-list li span.muted { font-size: 13px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .sw-step, .sw-tick { animation: none; } .sw-timer-fill, .sw-bar-line, .sw-dots span { transition: none; } }
+@media (max-width: 620px) { .sw-card { padding: 18px 16px; border-radius: 16px; } .sw-prompt { font-size: 22px; } }

@@ -344,15 +344,28 @@ free and the owner has said to use them whenever a score needs them.
   `src/lib/swings.ts`): the owner's 15-minute routine, read from their own
   active template with "swing" in its name (`parseSwings`: each heading's
   minutes and points, and the score levers), so what they change there the
-  app follows. One swing at a time with its own countdown (it only nudges,
-  never stops a save): full game, segmented and Short swings each write a
-  new idea under its game (`source = 'swing'`; a Short swing makes a Short);
-  the upgrade swing takes one idea whose best score is in the 70s (plain
-  ideas before ones being made, a different one each day, "Pick another"
-  swaps it; `pickUpgrade`), ticks the levers, and saves a better title,
-  keeping the old one in Other titles and noting the lever in the idea's
-  notes. Each swing done is a `yt_swings` row, so "2 of 4 today" and "days
-  in a row" are the same on every device.
+  app follows. It is a run of small cards, never one long form (the owner
+  found that "clunky" and asked for "fill in the box ... and then it swipes
+  me to the next thing ... a little timer"): a Start card, then each swing
+  as three cards with one box each, step dots, and a timer ring that starts
+  the first time the swing is shown (`timeLeft`; amber near the end; time's
+  up only nudges, never stops a save). Next, Enter or a swipe slides to the
+  next card, Back or a swipe back returns. Full game, segmented and Short
+  swings ask for the title (with the template's formula and example under
+  it, `swingHint`), then the game (tapping one slides on by itself), then
+  the twist, "what makes it worse" or "what happened" (optional), and save a
+  new idea under its game (`source = 'swing'`; a Short swing makes a Short).
+  The upgrade swing shows one idea whose best score is in the 70s (plain
+  ideas before ones being made, a different one each day, "Pick another
+  idea" swaps it; `pickUpgrade`), then the levers as big cards, then the
+  better title; it keeps the old title in Other titles and notes the lever
+  in the idea's notes. After a save, a big tick, then the next swing slides
+  in by itself (`nextSwing`); the swing on screen stays put until then. Four
+  bars on top show what is done and jump to any swing; after the fourth, an
+  "All done" card lists what was written. What is half-typed and when each
+  timer began are kept in that browser for the day, so leaving mid-swing
+  loses nothing. Each swing done is a `yt_swings` row, so "2 of 4 today"
+  and "days in a row" are the same on every device.
 - Notes for the editor (idea editor → For my editor; Ideas → For my editor;
   `src/pages/EditorNotes.tsx`, `src/lib/markers.ts`): the owner leaves
   markers with comments on a cut in Premiere, exports them (Markers panel,
