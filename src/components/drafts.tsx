@@ -6,9 +6,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { addDrafts, getDrafts, trashDraft } from "../lib/api.ts";
-import { addLine, addLines, type Draft, draftLines, type DraftPart, inMine, lineCount, MAKER, type NewDraft, ofPart, wordLines } from "../lib/drafts.ts";
+import { addLine, addLines, type Draft, draftLines, type DraftPart, inMine, introItems, lineCount, MAKER, type NewDraft, ofPart, wordLines } from "../lib/drafts.ts";
 import { ago } from "../lib/format.ts";
-import { useToast } from "./ui.tsx";
+import { EmotionTags, useToast } from "./ui.tsx";
 
 interface Scope {
   drafts: Draft[];
@@ -102,26 +102,27 @@ export function ClaudeDraft(props: {
     seen.current = newest?.id;
   }, [newest]);
   if (!scope || !newest) return null;
-  const name = PART_NAME[props.part];
+  const intros = introItems(newest).length;
+  const name = intros ? "intros" : PART_NAME[props.part];
   return (
     <div className="claude-draft" role="group" aria-label={`Claude's ${name}`}>
       <button type="button" className="claude-draft-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="claude-badge">Claude's</span>
         <span className="claude-draft-name">{name}</span>
-        <span className="claude-draft-sum">{lineCount(newest.body)} · {ago(newest.created_at)}</span>
+        <span className="claude-draft-sum">{intros ? `${intros} to pick from` : lineCount(newest.body)} · {ago(newest.created_at)}</span>
         <span className="claude-draft-chev" aria-hidden="true">{open ? "▴" : "▾"}</span>
       </button>
       {open ? (
         <div className="claude-draft-body">
           <p className="claude-draft-help">From {MAKER[newest.made_by]}. Tap a line to add it to yours. Your writing stays as it is.</p>
-          <DraftText draft={newest} mine={props.mine} onAdd={props.onAdd} onTrash={() => void scope.trash(newest)} />
+          <DraftBody draft={newest} mine={props.mine} onAdd={props.onAdd} onTrash={() => void scope.trash(newest)} />
           {drafts.length > 1 ? (
             <details className="claude-earlier">
               <summary>Earlier drafts ({drafts.length - 1})</summary>
               {drafts.slice(1).map((d) => (
                 <div key={d.id} className="claude-earlier-one">
                   <p className="claude-draft-help">From {MAKER[d.made_by]}, {ago(d.created_at)}</p>
-                  <DraftText draft={d} mine={props.mine} onAdd={props.onAdd} onTrash={() => void scope.trash(d)} />
+                  <DraftBody draft={d} mine={props.mine} onAdd={props.onAdd} onTrash={() => void scope.trash(d)} />
                 </div>
               ))}
             </details>
@@ -135,34 +136,83 @@ export function ClaudeDraft(props: {
 /** A line as the owner reads it: list markers drawn as a bullet or a box. What is added keeps the markers. */
 const shown = (line: string) => line.trim().replace(/^- \[ \] /, "☐ ").replace(/^- \[[xX]\] /, "☑ ").replace(/^[-*] /, "• ");
 
-function DraftText({ draft, mine, onAdd, onTrash }: { draft: Draft; mine: string | null | undefined; onAdd: (next: string) => void; onTrash: () => void }) {
-  const lines = draftLines(draft.body);
+interface BodyProps { draft: Draft; mine: string | null | undefined; onAdd: (next: string) => void; onTrash: () => void }
+
+/** A draft's text, or the intro maker's intros one by one. */
+function DraftBody(props: BodyProps) {
+  return introItems(props.draft).length ? <DraftIntros {...props} /> : <DraftText {...props} />;
+}
+
+/** Each line of Claude's text as a button that adds it to the end of the owner's writing. */
+function LineButtons({ body, mine, onAdd }: { body: string; mine: string | null | undefined; onAdd: (next: string) => void }) {
+  return (
+    <ul className="claude-lines">
+      {draftLines(body).map((l, i) => {
+        if (l.gap) return <li key={i} className="claude-gap" aria-hidden="true" />;
+        const taken = inMine(l.text, mine);
+        return (
+          <li key={i}>
+            <button
+              type="button" className={`claude-line${taken ? " taken" : ""}${l.direction ? " direction" : ""}${l.sub ? " sub" : ""}`}
+              disabled={taken} aria-label={taken ? `In yours: ${l.text.trim()}` : `Add to yours: ${l.text.trim()}`}
+              onClick={() => onAdd(addLine(mine, l.text))}
+            >
+              <span className="claude-plus" aria-hidden="true">{taken ? "✓" : "+"}</span>
+              <span className="claude-text">{shown(l.text)}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function DraftText({ draft, mine, onAdd, onTrash }: BodyProps) {
   const words = wordLines(draft.body);
   const allIn = words.every((l) => inMine(l, mine));
   return (
     <>
       {draft.meta.from_cut ? <p className="claude-draft-help">Built from {draft.meta.from_cut}.</p> : null}
-      <ul className="claude-lines">
-        {lines.map((l, i) => {
-          if (l.gap) return <li key={i} className="claude-gap" aria-hidden="true" />;
-          const taken = inMine(l.text, mine);
-          return (
-            <li key={i}>
-              <button
-                type="button" className={`claude-line${taken ? " taken" : ""}${l.direction ? " direction" : ""}${l.sub ? " sub" : ""}`}
-                disabled={taken} aria-label={taken ? `In yours: ${l.text.trim()}` : `Add to yours: ${l.text.trim()}`}
-                onClick={() => onAdd(addLine(mine, l.text))}
-              >
-                <span className="claude-plus" aria-hidden="true">{taken ? "✓" : "+"}</span>
-                <span className="claude-text">{shown(l.text)}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <LineButtons body={draft.body} mine={mine} onAdd={onAdd} />
       <div className="claude-draft-foot">
         <button type="button" className="btn btn-small" disabled={allIn} onClick={() => onAdd(addLines(mine, words))}>{allIn ? "All in yours" : "Add all to mine"}</button>
         <button type="button" className="btn btn-quiet btn-small" onClick={onTrash}>Bin this draft</button>
+      </div>
+    </>
+  );
+}
+
+/**
+ * The intro maker's intros, one under the other: the first open, the rest folded to how they open, so a
+ * phone shows one intro at a time. Each line adds itself to the owner's hook; "Add this intro to mine"
+ * takes the whole of one.
+ */
+function DraftIntros({ draft, mine, onAdd, onTrash }: BodyProps) {
+  return (
+    <>
+      {introItems(draft).map((intro, k) => {
+        const words = wordLines(intro.body);
+        const allIn = words.every((l) => inMine(l, mine));
+        return (
+          <details key={k} className="claude-intro" open={k === 0}>
+            <summary>
+              <span className="claude-intro-n">Intro {k + 1}</span>
+              <span className="claude-intro-angle">{intro.angle || "Another way in"}</span>
+              <span className="claude-intro-chev" aria-hidden="true" />
+            </summary>
+            <div className="claude-intro-body">
+              {intro.emotions?.length ? <EmotionTags emotions={intro.emotions} /> : null}
+              {intro.why ? <p className="claude-draft-help">{intro.why}</p> : null}
+              <LineButtons body={intro.body} mine={mine} onAdd={onAdd} />
+              <div className="claude-draft-foot">
+                <button type="button" className="btn btn-small" disabled={allIn} onClick={() => onAdd(addLines(mine, words))}>{allIn ? "This one is in yours" : "Add this intro to mine"}</button>
+              </div>
+            </div>
+          </details>
+        );
+      })}
+      <div className="claude-draft-foot">
+        <button type="button" className="btn btn-quiet btn-small" onClick={onTrash}>Bin these intros</button>
       </div>
     </>
   );

@@ -299,6 +299,39 @@ const deps: Deps = {
         ],
       };
     }
+    if (props.intros) {
+      // Claude's intro maker: three intros, each opening a different way.
+      const sent = JSON.parse(req.prompt) as { video: { title: string; format: string } };
+      const t = sent.video.title;
+      return {
+        intros: [
+          {
+            angle: "Opens on the stakes", why: "(made-up) The rule and what it costs, in the first line.",
+            lines: [
+              { say: `(made-up) One mistake and this whole run is over.`, show: "Health bar at one hit", emotion: "fear" },
+              { say: `(made-up) ${t}`, show: "", emotion: "curiosity" },
+              { say: "(made-up) No dodging. No shields. No second chances.", show: "Flash the three rules on screen", emotion: "fear" },
+              { say: "(made-up) If I make it, subscribe. If I don't, you'll see exactly why.", show: "", emotion: "desire" },
+              { say: "(made-up) And the last boss is the one nobody has beaten like this.", show: "Quick cut of the final boss", emotion: "curiosity" },
+            ],
+          },
+          {
+            angle: "Opens on a question", why: "(made-up) A question the viewer needs answered keeps them to the end.",
+            lines: [
+              { say: "(made-up) Is this even possible?", show: "Black screen, then the first death", emotion: "curiosity" },
+              { say: "(made-up) Nobody has tried it. I found out why.", show: "", emotion: "fear" },
+            ],
+          },
+          {
+            angle: "Opens on the ending", why: "(made-up) Shows the payoff first, then rewinds.",
+            lines: [
+              { say: "(made-up) This is the moment it all paid off.", show: "The final hit, slowed down", emotion: "desire" },
+              { say: "(made-up) But getting here nearly broke me.", show: "Rewind effect", emotion: "curiosity" },
+            ],
+          },
+        ],
+      };
+    }
     if (props.beats) {
       const sent = JSON.parse(req.prompt) as { video: { title: string; format: string } };
       const short = /short/i.test(sent.video.format);

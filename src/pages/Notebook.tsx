@@ -26,6 +26,7 @@ import { navigate, useRoute } from "../lib/router.ts";
 import type { Idea, IdeaDraft, IdeaStatus } from "../lib/types.ts";
 import { EditorNotesBody } from "./EditorNotes.tsx";
 import { blankIdea, IdeaEditor } from "./Ideas.tsx";
+import { IntroMaker } from "./IntroMaker.tsx";
 import { IntroScore } from "./IntroScore.tsx";
 import { inMaking, usePieceCounts } from "./MakingNow.tsx";
 import { MyThumbnails } from "./MyThumbnails.tsx";
@@ -535,6 +536,7 @@ function IntroPage({ idea, keep, save }: PageProps) {
   return (
     <>
       <p className="nb-help">The first 5 seconds, one line at a time. Directions for your editor go in [brackets].</p>
+      <div className="nb-card claude-card"><IntroMaker form={idea} /></div>
       <PaperText
         label="Hook" kind="lines" value={idea.hook} empty="Tap to write the hook" hint={<TemplateHint kind="intro" />} onSave={(v) => save({ hook: v })}
         claude={(mine, add) => <ClaudeDraft part="hook" mine={mine} onAdd={add} />}

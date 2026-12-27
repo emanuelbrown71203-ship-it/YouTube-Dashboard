@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { IDEA_TABS, Tabs } from "./Growth.tsx";
 import { ScoreChips, ScorePanel, TitleHelper, useAutoResearch, useCovered, useDraftScores, useFound, useIdeaChecking, useIdeaScores } from "./Pulse.tsx";
+import { IntroMaker } from "./IntroMaker.tsx";
 import { IntroScore } from "./IntroScore.tsx";
 import { MyThumbnails } from "./MyThumbnails.tsx";
 import { ScriptScore, TitleScore } from "./PieceScores.tsx";
@@ -597,6 +598,7 @@ export function IdeaEditor(props: {
 
         <Fold title="Script" summary={scriptSummary} open={!form.id || Boolean(form.hook || form.concept || form.outline) || props.start === "script" || props.start === "intro"} openSignal={sig("script")}>
           <ScriptStarter form={form} where="editor" />
+          <IntroMaker form={form} />
           <label className="field">
             <span>Hook</span>
             <textarea className="textarea" style={{ minHeight: 140 }} {...text("hook")} placeholder="The first five seconds, line by line" />

@@ -761,6 +761,7 @@ button.nav-link { border: 0; background: none; font-family: inherit; font-size: 
 
 /* The script starter in the idea editor. */
 .script-starter { display: flex; flex-direction: column; gap: 10px; }
+.intro-maker { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 
 /* Upload rhythm (Goals page and Home). */
 .rhythm-row { align-items: center; gap: 12px; }
@@ -1136,5 +1137,14 @@ button.nb-step { cursor: pointer; }
 .claude-earlier { border-top: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); padding-top: 8px; }
 .claude-earlier > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--accent-strong); min-height: 32px; display: flex; align-items: center; }
 .claude-earlier-one { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+/* The intro maker's intros: one card each, the first open, the rest folded to how they open. */
+.claude-intro { background: color-mix(in srgb, var(--surface) 55%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); border-radius: var(--radius-s); min-width: 0; }
+.claude-intro > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; min-height: 44px; cursor: pointer; }
+.claude-intro > summary::-webkit-details-marker { display: none; }
+.claude-intro-n { flex: none; font-size: 12px; font-weight: 700; color: var(--accent-strong); }
+.claude-intro-angle { flex: 1; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.claude-intro-chev::after { content: "▾"; color: var(--ink-3); }
+.claude-intro[open] .claude-intro-chev::after { content: "▴"; }
+.claude-intro-body { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }
 .claude-title { background: var(--surface); }
 .claude-tag { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-soft); color: var(--accent-strong); }

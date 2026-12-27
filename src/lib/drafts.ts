@@ -8,8 +8,10 @@
 import type { Emotion } from "./emotions.ts";
 
 export type DraftPart = "hook" | "concept" | "outline" | "titles" | "thumbnail" | "notes" | "plan";
-export type DraftMaker = "script starter" | "title helper" | "suggestion" | "plan helper" | "claude";
+export type DraftMaker = "script starter" | "title helper" | "intro maker" | "suggestion" | "plan helper" | "claude";
 export interface TitleItem { title: string; why?: string; emotions?: Emotion[] }
+/** One of the intro maker's intros: how it opens, why it should work, its lines, and the emotions they spark. */
+export interface IntroItem { angle: string; why?: string; body: string; emotions?: Emotion[] }
 export interface Draft {
   id: string;
   idea_id: string | null;
@@ -17,7 +19,7 @@ export interface Draft {
   part: DraftPart;
   body: string;
   made_by: DraftMaker;
-  meta: { from_cut?: string | null; items?: TitleItem[]; reality?: string | null };
+  meta: { from_cut?: string | null; items?: TitleItem[]; intros?: IntroItem[]; reality?: string | null };
   created_at: string;
 }
 export type NewDraft = Pick<Draft, "part" | "body" | "made_by"> & Partial<Pick<Draft, "idea_id" | "goal_id" | "meta">>;
@@ -26,6 +28,7 @@ export type NewDraft = Pick<Draft, "part" | "body" | "made_by"> & Partial<Pick<D
 export const MAKER: Record<DraftMaker, string> = {
   "script starter": "the script starter",
   "title helper": "the title helper",
+  "intro maker": "the intro maker",
   suggestion: "the suggestion you kept",
   "plan helper": "Draft a plan",
   claude: "Claude, in your Claude app",
@@ -90,6 +93,11 @@ export function ofPart(drafts: Draft[], part: DraftPart): Draft[] {
 export function titleItems(draft: Pick<Draft, "body" | "meta">): TitleItem[] {
   const items = new Map((draft.meta.items ?? []).map((i) => [i.title.trim(), i]));
   return wordLines(draft.body).map((t) => items.get(t.trim()) ?? { title: t.trim() });
+}
+
+/** The intro maker's intros in a draft, each with words in it; empty for any other draft. */
+export function introItems(draft: Pick<Draft, "meta">): IntroItem[] {
+  return (draft.meta.intros ?? []).filter((i) => wordLines(i.body ?? "").length > 0);
 }
 
 /** How many lines a draft has, in words: "8 lines". */

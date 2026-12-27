@@ -15,6 +15,7 @@
 //   POST /ai/check          how an idea measures up to the owner's templates
 //   POST /ai/import         reads pasted text into ideas to look over
 //   POST /ai/script         a first draft of an idea's hook, what happens and beats
+//   POST /ai/intros         Claude's intro maker: three intros for an idea, each following the owner's intro formula
 //   POST /ai/plan           a first plan for a goal: steps to tick off, from the channel's own numbers
 //   POST /ai/score          scores a title, the intro, the script or a thumbnail two ways: Your history and Recommended
 //   POST /ai/intro          the same for the intro (the route the intro score first used)
@@ -32,7 +33,7 @@ import {
 } from "./google.ts";
 import { checkTemplates, draftGoalPlan, readIdeas, suggestTitles } from "./growth.ts";
 import { scorePiece } from "./pieces.ts";
-import { draftScript, suggestIdeas } from "./ideas.ts";
+import { draftIntros, draftScript, suggestIdeas } from "./ideas.ts";
 import { pushEditorDoc } from "./docs.ts";
 import { handleMcp, mcpSetup } from "./mcp.ts";
 import { research } from "./research.ts";
@@ -342,6 +343,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       case "/ai/script":
         await requireOwner(req, deps);
         return json(await draftScript(deps, body ?? {}));
+      case "/ai/intros":
+        await requireOwner(req, deps);
+        return json(await draftIntros(deps, body ?? {}));
       case "/ai/plan":
         await requireOwner(req, deps);
         return json(await draftGoalPlan(deps, body ?? {}));

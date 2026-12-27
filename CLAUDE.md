@@ -49,7 +49,7 @@ research and the last sync. Every table and view has a comment explaining it;
 | `yt_editor_notes` | Notes for the owner's editor, read from markers they export from Premiere Pro, kept per video idea (`idea_id`, `name` = which cut, `markers` = `{at, end, name, note, type}`). Idea editor → For my editor, and Ideas → For my editor. |
 | `yt_editor_docs` | The Google Doc each video's notes for the editor went into (`idea_id`, `doc_id`, `doc_url`, `pushed_at`). Written only by the server. |
 | `yt_swings` | Daily idea swings done (`day` = the owner's own date, `kind` = full, segment, short or upgrade, `idea_id` = the idea it wrote or upgraded, `levers` ticked on an upgrade, and on an upgrade `before_title` and `before_topic`: the title and game before, when they changed). Ideas a swing wrote have `source = 'swing'`. |
-| `yt_drafts` | Claude's drafts, kept apart from the owner's own writing: what the script starter, the title helper, "Draft a plan", a kept suggestion or Claude (through the connector) wrote for an idea (`idea_id`) or a goal (`goal_id`). `part` = `hook`, `concept`, `outline`, `titles` (one per line), `thumbnail`, `notes` or `plan`; `made_by` says which helper; the newest of each part is shown. The idea's or goal's own fields hold only what the owner wrote or took. |
+| `yt_drafts` | Claude's drafts, kept apart from the owner's own writing: what the script starter, the intro maker (three intros in `meta.intros`), the title helper, "Draft a plan", a kept suggestion or Claude (through the connector) wrote for an idea (`idea_id`) or a goal (`goal_id`). `part` = `hook`, `concept`, `outline`, `titles` (one per line), `thumbnail`, `notes` or `plan`; `made_by` says which helper; the newest of each part is shown. The idea's or goal's own fields hold only what the owner wrote or took. |
 | `yt_rhythm` | The owner's upload rhythm: one target per format (`long`, `short`, `live`), "post at least every `every_days` days". `active = false` switches one off. Home shows the days since the last upload of that format against it. |
 
 `yt_v_videos` also carries `topic` (the game), `estimated_revenue`, `feeders`
@@ -149,14 +149,14 @@ free and the owner has said to use them whenever a score needs them.
 
 - `src/`: Vite + React + TypeScript. Reads go straight to Supabase with the
   publishable key; row level security lets only owners in.
-- `supabase/migrations/`: twenty-seven files, all `yt_` objects. No statement in them
+- `supabase/migrations/`: twenty-eight files, all `yt_` objects. No statement in them
   removes a table, a column or a row (017 only lets `yt_idea_refs.video_id` be
   empty, for screenshots).
 - `supabase/functions/yt-api/`: one edge function, deployed with JWT
   verification off because it checks callers itself. Routes: `/auth/setup`,
   `/auth/start`, `/auth/callback`, `/auth/finish`, `/auth/disconnect`, `/sync`,
   `/sync/extras`, `/sync/pulse`, `/research`, `/ai/setup`, `/ai/titles`,
-  `/ai/check`, `/ai/import`, `/ai/script`, `/ai/plan`, `/ai/score`, `/ai/intro`, `/editor/doc`, `/ideas/check`, `/ideas/suggest`,
+  `/ai/check`, `/ai/import`, `/ai/script`, `/ai/intros`, `/ai/plan`, `/ai/score`, `/ai/intro`, `/editor/doc`, `/ideas/check`, `/ideas/suggest`,
   `/mcp/setup`, `/mcp/<secret>`, `/health`. `/sync/pulse` runs every hour (cron job `yt-pulse`, scheduler
   secret only): it spots a new upload and starts a sync, or notes the live
   view counts of uploads in their first 3 days; two lookups each time. A sync does the quick
@@ -281,6 +281,22 @@ free and the owner has said to use them whenever a score needs them.
   "Draft from Cut N": the beats follow the newest cut's own timeline, every
   note left on it becomes a direction for the editor or the voiceover for
   that stretch, and earlier cuts count only where the newest repeats them.
+- Claude's intro maker (the notebook's Intro page, and beside the script
+  starter in the idea editor; `/ai/intros`, `draftIntros` in `ideas.ts`,
+  `src/pages/IntroMaker.tsx`): "Write 3 intros" writes three intros that
+  open different ways (on the stakes, a question, the ending...), each
+  following the intro formula (premise, problem, plug, payoff, emotions on
+  each line, specific hooks, what is shown), in the voice of the openings
+  of the owner's two closest past scripts. It reads the idea, its other
+  titles and thumbnail idea, the owner's intro and other templates and
+  lines, what their last intro score found weak (`intro_check`), and the
+  breakouts on the same idea from its YouTube check. Each intro comes back
+  line by line, a [direction] on its own line before what is said. They
+  are kept as one Claude's draft of the hook (`made_by = 'intro maker'`),
+  shown under the Hook box one intro at a time (the first open, the others
+  folded to how they open, each with its emotions and why), with a line
+  to tap or "Add this intro to mine". The owner asked for it "like how we
+  have the title and script creator".
 - Piece scores (`/ai/score`, `pieces.ts`; `src/pages/PieceScore.tsx`,
   `PieceScores.tsx`, `IntroScore.tsx`, `MyThumbnails.tsx`): a title (with the
   other titles, all at once), the intro, the script (hook, what happens and
@@ -454,7 +470,7 @@ free and the owner has said to use them whenever a score needs them.
   fits none of them, give it a section of its own. Never tuck it under
   whichever section is handy.
 - **Claude never writes in the owner's boxes.** Everything an AI helper or
-  Claude writes for an idea or a goal (the script starter, the title helper,
+  Claude writes for an idea or a goal (the script starter, the intro maker, the title helper,
   "Draft a plan", a kept suggestion's pitch and titles, the connector) is
   kept in `yt_drafts` and shown as "Claude's draft" in its own tinted,
   dashed block under the owner's box (`ClaudeDraft` and `DraftsProvider` in

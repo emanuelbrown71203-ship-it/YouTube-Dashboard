@@ -3,7 +3,7 @@
 
 import { type IntroPartKey, MIN_OUTLIER_VIEWS } from "../../supabase/functions/yt-api/scoring.ts";
 import type { Json } from "./database.types.ts";
-import type { Draft, DraftPart, NewDraft } from "./drafts.ts";
+import type { Draft, DraftPart, IntroItem, NewDraft } from "./drafts.ts";
 import type { Emotion } from "./emotions.ts";
 import { FUNCTION_URL, supabase, SUPABASE_KEY } from "./supabase.ts";
 import type {
@@ -447,6 +447,12 @@ export const draftGoalPlan = (body: { title: string; kind: string; target?: numb
 /** A first draft of an idea's hook, what happens and beats. */
 export const draftScript = (body: { idea_id?: string; title: string; game: string | null; format: string; hook?: string | null; concept?: string | null; outline?: string | null }) =>
   callApi<{ hook: string; concept: string; outline: string; from_cut: string | null }>("/ai/script", body);
+
+/** Claude's intro maker: three intros for an idea, each opening a different way, each following the intro formula. */
+export const draftIntros = (body: {
+  idea_id?: string; title: string; game: string | null; format: string; hook?: string | null; concept?: string | null;
+  thumbnail?: string | null; other_titles?: string[];
+}) => callApi<{ intros: IntroItem[] }>("/ai/intros", body);
 
 export async function saveIdea(draft: IdeaDraft): Promise<Idea> {
   // The AI's readings (against the templates, and of the intro) are written by the server only, never from here, and

@@ -1099,4 +1099,15 @@ describe("Claude's drafts, apart from the owner's writing", () => {
     const d = (id: string, part: "hook" | "titles", at: string) => ({ id, part, body: "x", made_by: "claude" as const, meta: {}, created_at: at, idea_id: "i", goal_id: null });
     expect(ofPart([d("1", "hook", "2026-12-01"), d("2", "titles", "2026-12-02"), d("3", "hook", "2026-12-03")], "hook").map((x) => x.id)).toEqual(["3", "1"]);
   });
+
+  it("reads the intro maker's intros, and nothing from other drafts", async () => {
+    const { introItems, MAKER } = await import("../src/lib/drafts.ts");
+    const intros = [
+      { angle: "Opens on the stakes", body: "[Health bar]\nOne hit and it is over.", emotions: ["fear" as const] },
+      { angle: "Empty", body: "  \n\n" },
+    ];
+    expect(introItems({ meta: { intros } })).toEqual([intros[0]]);
+    expect(introItems({ meta: {} })).toEqual([]);
+    expect(MAKER["intro maker"]).toBe("the intro maker");
+  });
 });

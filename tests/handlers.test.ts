@@ -1047,6 +1047,54 @@ describe.skipIf(!dbUrl)("yt-api against a local database", () => {
         { name: "Cut 2", notes: [{ at: "1:05", until: "1:20", note: "Shop: Cut this section." }, { at: "1:02:05", note: "(no note)" }] },
       ],
     });
+    // Claude's intro maker: three intros, each line by line, a [direction] on its own line before what is said.
+    expect((await call("POST", "/ai/intros", { user: OWNER, body: { title: "" } })).status).toBe(400);
+    expect((await call("POST", "/ai/intros", { user: STRANGER, body: { title: "x" } })).status).toBe(403);
+    await sql`update public.yt_ideas set intro_check = ${sql.json({
+      score: 52, missing: ["No call to action"],
+      parts: [{ key: "premise", score: 80, note: "Clear." }, { key: "payoff", score: 30, note: "Never says what they get at the end." }],
+    })} where id = ${cutIdea.id}`;
+    deps.claude = async (_key, req) => {
+      seen = JSON.parse(req.prompt);
+      expect(req.system).toContain("premise, problem, plug, payoff");
+      return {
+        intros: [
+          {
+            angle: " Opens on the stakes ", why: "The rule and the cost in the first line.",
+            lines: [
+              { say: "One hit and the whole run is over. Not a single dodge.", show: "[Health bar at one hit]", emotion: "fear" },
+              { say: "Can I beat Elden Ring like this?", show: "", emotion: "curiosity" },
+              { say: "Subscribe if I make it.", show: "", emotion: "fear" },
+            ],
+          },
+          { angle: "Opens on a question", why: "", lines: [{ say: "Is this even possible?", show: "Malenia", emotion: "none" }] },
+          { angle: "Only directions", why: "", lines: [{ say: " ", show: "A shot", emotion: "none" }] },
+          { angle: "A fourth one", why: "", lines: [{ say: "Too many.", show: "", emotion: "desire" }] },
+        ],
+      };
+    };
+    const intros = await call("POST", "/ai/intros", {
+      user: OWNER,
+      body: { idea_id: cutIdea.id, title: "Cut-based idea", game: "Elden Ring", format: "long", hook: "- [ ] My own first line", other_titles: ["Another title", " "] },
+    });
+    expect(intros.status).toBe(200);
+    expect(intros.data.intros).toEqual([
+      {
+        angle: "Opens on the stakes", why: "The rule and the cost in the first line.",
+        body: "[Health bar at one hit]\nOne hit and the whole run is over.\nNot a single dodge.\nCan I beat Elden Ring like this?\nSubscribe if I make it.",
+        emotions: ["fear", "curiosity"],
+      },
+      { angle: "Opens on a question", why: "", body: "[Malenia]\nIs this even possible?", emotions: [] },
+    ]);
+    // It reads what the owner wrote (without the markers), what their last intro score found weak, and their past openings.
+    expect(seen.their_hook_so_far).toBe("My own first line");
+    expect(seen.video.other_titles).toEqual(["Another title"]);
+    expect(seen.what_their_last_intro_score_said).toEqual({ score: 52, weak: [{ part: "Payoff", note: "Never says what they get at the end." }], missing: ["No call to action"] });
+    expect(seen.their_past_scripts[0].title).toBe("Elden Ring DLC");
+    expect(seen.their_past_scripts[0].opening.length).toBe(1500);
+    expect(seen.their_templates.map((t: { kind: string }) => t.kind).every((k: string) => k === "intro" || k === "other")).toBe(true);
+    deps.claude = async () => ({ intros: [{ angle: "Empty", why: "", lines: [] }] });
+    expect((await call("POST", "/ai/intros", { user: OWNER, body: { title: "Cut-based idea" } })).status).toBe(502);
     await sql`update public.yt_ideas set trashed_at = now() where id = ${cutIdea.id}`;
     await sql`update public.yt_scripts set trashed_at = now()`;
     await sql`update public.yt_templates set trashed_at = now() where id in (${rules.id}, ${story.id})`;
