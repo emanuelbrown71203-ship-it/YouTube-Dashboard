@@ -2,6 +2,8 @@
 // against the generated database types at compile time.
 
 import { type IntroPartKey, MIN_OUTLIER_VIEWS } from "../../supabase/functions/yt-api/scoring.ts";
+import type { Json } from "./database.types.ts";
+import type { Draft, DraftPart, NewDraft } from "./drafts.ts";
 import type { Emotion } from "./emotions.ts";
 import { FUNCTION_URL, supabase, SUPABASE_KEY } from "./supabase.ts";
 import type {
@@ -221,11 +223,11 @@ const THUMB_COLUMNS = "id, idea_id, name, score, created_at";
 /** Daily idea swings done in the last two months (enough for "days in a row"). */
 export async function getSwings(): Promise<import("./swings.ts").SwingRow[]> {
   const since = new Date(Date.now() - 62 * 86_400_000).toISOString().slice(0, 10);
-  const { data, error } = await supabase.from("yt_swings").select("id, day, kind, idea_id, levers").is("trashed_at", null).gte("day", since).order("day", { ascending: false }).order("created_at", { ascending: false }).limit(500);
+  const { data, error } = await supabase.from("yt_swings").select("id, day, kind, idea_id, levers, before_title, before_topic").is("trashed_at", null).gte("day", since).order("day", { ascending: false }).order("created_at", { ascending: false }).limit(500);
   fail(error);
   return (data ?? []) as unknown as import("./swings.ts").SwingRow[];
 }
-export async function addSwing(row: { day: string; kind: import("./swings.ts").SwingKind; idea_id: string; levers?: string[] }): Promise<void> {
+export async function addSwing(row: { day: string; kind: import("./swings.ts").SwingKind; idea_id: string; levers?: string[]; before_title?: string | null; before_topic?: string | null }): Promise<void> {
   const { error } = await supabase.from("yt_swings").insert({ ...row, levers: row.levers ?? [] });
   fail(error);
 }
@@ -377,10 +379,51 @@ export async function getSuggestions(): Promise<Idea[]> {
   return (data ?? []) as unknown as Idea[];
 }
 
-/** Keeps a suggestion: it joins the board under its game, with the title the owner picked. */
-export async function keepSuggestion(id: string, titles?: { title: string; title_options: string[] }): Promise<void> {
+/**
+ * Keeps a suggestion: it joins the board under its game, with the title the owner picked. Everything else
+ * Claude wrote for it (the pitch, the other titles, any hook or outline) moves to Claude's drafts, so the
+ * owner's own boxes start empty and they take what they want from it.
+ */
+export async function keepSuggestion(idea: Idea, title: string = idea.title): Promise<void> {
+  const others = [idea.title, ...(idea.title_options ?? [])].map((t) => t.trim()).filter((t, i, all) => t && t !== title.trim() && all.indexOf(t) === i);
+  const parts: [DraftPart, string | null][] = [
+    ["concept", idea.concept], ["hook", idea.hook], ["outline", idea.outline], ["thumbnail", idea.thumbnail_concept], ["titles", others.join("\n")],
+  ];
+  const drafts = parts.filter(([, body]) => body?.trim()).map(([part, body]) => ({ idea_id: idea.id, part, body: body!.trim(), made_by: "suggestion" as const }));
+  if (drafts.length) await addDrafts(drafts);
   // It joins the board now, so it goes to the top of its game with the other new ideas.
-  const { error } = await supabase.from("yt_ideas").update({ in_suggested: false, sort_order: Date.now() / 1000, ...(titles ?? {}) }).eq("id", id);
+  const { error } = await supabase.from("yt_ideas").update({
+    in_suggested: false, sort_order: Date.now() / 1000, title, title_options: [], concept: null, hook: null, outline: null, thumbnail_concept: null,
+  }).eq("id", idea.id);
+  fail(error);
+}
+
+// ---------------------------------------------------------------------------
+// Claude's drafts: what Claude wrote, kept apart from the owner's own writing
+// ---------------------------------------------------------------------------
+
+const DRAFT_COLUMNS = "id, idea_id, goal_id, part, body, made_by, meta, created_at";
+
+/** Claude's drafts for one idea or goal, newest first. */
+export async function getDrafts(of: { idea_id?: string; goal_id?: string }): Promise<Draft[]> {
+  let query = supabase.from("yt_drafts").select(DRAFT_COLUMNS).is("trashed_at", null);
+  query = of.idea_id ? query.eq("idea_id", of.idea_id) : query.eq("goal_id", of.goal_id ?? "");
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(200);
+  fail(error);
+  return (data ?? []) as unknown as Draft[];
+}
+
+export async function addDrafts(rows: NewDraft[]): Promise<Draft[]> {
+  const clean = rows.filter((r) => r.body.trim()).map((r) => ({ ...r, body: r.body.replace(/\s+$/, "").slice(0, 20000), meta: (r.meta ?? {}) as unknown as Json }));
+  if (!clean.length) return [];
+  const { data, error } = await supabase.from("yt_drafts").insert(clean).select(DRAFT_COLUMNS);
+  fail(error);
+  return (data ?? []) as unknown as Draft[];
+}
+
+/** "Bin this draft": it goes, and the owner's own writing stays as it is. */
+export async function trashDraft(id: string): Promise<void> {
+  const { error } = await supabase.from("yt_drafts").update({ trashed_at: new Date().toISOString() }).eq("id", id);
   fail(error);
 }
 
@@ -408,7 +451,7 @@ export const draftScript = (body: { idea_id?: string; title: string; game: strin
 export async function saveIdea(draft: IdeaDraft): Promise<Idea> {
   // The AI's readings (against the templates, and of the intro) are written by the server only, never from here, and
   // references waiting for the idea to be saved go in their own table once it is.
-  const { id, template_check: _check, template_checked_at: _checkedAt, intro_check: _intro, intro_checked_at: _introAt, title_check: _titles, script_check: _script, pending_refs: _refs, in_suggested: _waiting, suggested_at: _suggested, suggestion: _why, ...fields } = draft;
+  const { id, template_check: _check, template_checked_at: _checkedAt, intro_check: _intro, intro_checked_at: _introAt, title_check: _titles, script_check: _script, pending_refs: _refs, pending_drafts: _drafts, in_suggested: _waiting, suggested_at: _suggested, suggestion: _why, ...fields } = draft;
   const clean = { ...fields, title: fields.title.trim() };
   if (!clean.title) throw new ApiError("Give the idea a title first.", "bad_request");
   const query = id

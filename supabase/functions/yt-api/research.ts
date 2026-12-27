@@ -564,7 +564,10 @@ interface IdeaRow { id: string; title: string; format: Format; game: string; hoo
 /** Open ideas filed under a game whose check is missing, out of date, or was made for an older title. Picked ones first. */
 function staleIdeas(sql: Sql, only: string | null) {
   return sql`
-    select i.id::text as id, i.title, i.format, btrim(i.topic) as game, i.hook, i.concept
+    select i.id::text as id, i.title, i.format, btrim(i.topic) as game,
+           -- The owner's own words first; while they have written none, Claude's newest draft tells the check what the idea is.
+           coalesce(i.hook, (select d.body from public.yt_drafts d where d.idea_id = i.id and d.part = 'hook' and d.trashed_at is null order by d.created_at desc limit 1)) as hook,
+           coalesce(i.concept, (select d.body from public.yt_drafts d where d.idea_id = i.id and d.part = 'concept' and d.trashed_at is null order by d.created_at desc limit 1)) as concept
     from public.yt_ideas i
     where i.trashed_at is null and not i.archived and i.status <> 'published' and nullif(btrim(i.topic), '') is not null
       and (${only}::text is null or i.id::text = ${only})

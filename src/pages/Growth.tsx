@@ -4,9 +4,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { RhythmSettings } from "./Rhythm.tsx";
 import { type ReactNode, useMemo, useState } from "react";
+import { ClaudeDraft, DraftsProvider, keepPendingDrafts, useDraftScope } from "../components/drafts.tsx";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Loading, Segmented, Thumb, useToast } from "../components/ui.tsx";
 import { draftGoalPlan, saveIdea } from "../lib/api.ts";
+import { type NewDraft, ofPart } from "../lib/drafts.ts";
 import { ago, compact, count, day, duration, money, multiple, percent, whole } from "../lib/format.ts";
 import {
   bestVideo, byTopic, shortsWorthAVideo, type Comment, emptyWeeks, type Goal, type GoalDraft, goalProgress, growthKeys, kindWords, markComment, monthsWithData,
@@ -650,8 +652,8 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
   const [find, setFind] = useState("");
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof GoalDraft>(key: K, value: GoalDraft[K]) => setForm((f) => ({ ...f, [key]: value }));
-  // A drafted plan opens fresh in the plan box, as steps to tick rather than raw text.
-  const [planKey, setPlanKey] = useState(0);
+  // Claude's plan for a goal not saved yet waits here, and is kept with it when it is.
+  const [pendingDrafts, setPendingDrafts] = useState<NewDraft[]>([]);
   const picked = props.videos.find((v) => v.id === form.video_id);
   // A views goal is for one kind of video; Shorts never count towards a long-form goal.
   const format = form.format ?? "long";
@@ -670,11 +672,13 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
     setSaving(true);
     try {
       const start = form.id ? form.start_value ?? null : form.kind === "subscribers" ? props.subscribers : form.kind === "video_views" ? (oneVideo ? picked?.views : best?.views) ?? null : null;
-      await saveGoal({
+      const id = await saveGoal({
         ...form, title: form.title.trim() || auto, start_value: start,
         target: form.kind === "personal" ? null : target, video_id: form.kind === "video_views" && oneVideo ? form.video_id ?? null : null,
         format: form.kind === "video_views" && !oneVideo ? format : null,
       });
+      // A plan Claude drafted before the goal was saved is kept with it now.
+      if (pendingDrafts.length && id) await keepPendingDrafts(pendingDrafts, { goal_id: id });
       props.onSaved();
     } catch (err) {
       toast(message(err), { error: true });
@@ -683,6 +687,7 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
     }
   };
   return (
+    <DraftsProvider goalId={form.id} pending={pendingDrafts} onPending={setPendingDrafts}>
     <Drawer
       title={form.id ? "Edit goal" : "New goal"} onClose={props.onClose}
       footer={(
@@ -750,38 +755,43 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
       </label>
       <div className="field">
         <span>Plan</span>
-        <PlanStarter form={form} title={form.title.trim() || auto} onUse={(plan) => { set("plan", plan); setPlanKey((k) => k + 1); }} />
+        <PlanStarter form={form} title={form.title.trim() || auto} />
         <NotesBox
-          key={planKey} label="Plan" value={form.plan ?? ""} onChange={(v) => set("plan", v || null)} minHeight={320} maxLength={4000} grow
+          label="Plan" value={form.plan ?? ""} onChange={(v) => set("plan", v || null)} minHeight={320} maxLength={4000} grow
           placeholder="The steps to get there, one per line, as checkboxes you tick off as you go"
         />
+        <ClaudeDraft part="plan" mine={form.plan} onAdd={(v) => set("plan", v.slice(0, 4000))} />
       </div>
       <div className="field">
         <span>Why it matters (optional)</span>
         <NotesBox label="Why it matters" value={form.notes ?? ""} onChange={(v) => set("notes", v || null)} minHeight={60} maxLength={1000} placeholder="What reaching it would mean for you" />
       </div>
     </Drawer>
+    </DraftsProvider>
   );
 }
 
-/** In the goal editor: the AI drafts a first plan from the goal and the channel's numbers, for a goal with no plan yet. */
-function PlanStarter({ form, title, onUse }: { form: GoalDraft; title: string; onUse: (plan: string) => void }) {
+/**
+ * In the goal editor: the AI drafts a plan from the goal and the channel's numbers. It is kept as Claude's
+ * plan under the owner's own box, never in it, and they take the steps they want.
+ */
+function PlanStarter({ form, title }: { form: GoalDraft; title: string }) {
   const connection = useConnection();
+  const scope = useDraftScope();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const [reality, setReality] = useState<string | null>(null);
   const ai = Boolean(connection.data?.ai);
-  const has = Boolean(form.plan?.trim());
+  const newest = ofPart(scope?.drafts ?? [], "plan")[0];
   const run = async () => {
+    if (!scope) return;
     setBusy(true);
     try {
       const out = await draftGoalPlan({
         title, kind: form.kind, target: form.target ?? null, format: form.format ?? null, video_id: form.video_id ?? null,
         due_on: form.due_on ?? null, notes: form.notes ?? null,
       });
-      onUse(out.plan);
-      setReality(out.reality || null);
-      toast("Plan drafted. Make it yours, then save the goal.");
+      await scope.keep([{ part: "plan", body: out.plan, made_by: "plan helper", meta: { reality: out.reality || null } }]);
+      toast("Claude's plan is under your box. Tap the steps you want.");
     } catch (err) {
       toast(message(err), { error: true });
     }
@@ -789,15 +799,13 @@ function PlanStarter({ form, title, onUse }: { form: GoalDraft; title: string; o
   };
   return (
     <div className="row-wrap" style={{ gap: 10, alignItems: "center" }}>
-      {has ? null : (
-        <button type="button" className="btn btn-small" disabled={busy || !ai || !title} onClick={() => void run()}>{busy ? "Writing a plan" : "Draft a plan"}</button>
-      )}
+      <button type="button" className="btn btn-small" disabled={busy || !ai || !title || !scope} onClick={() => void run()}>{busy ? "Writing a plan" : newest ? "Draft another plan" : "Draft a plan"}</button>
       <small className="muted grow" style={{ minWidth: 0 }}>
-        {reality ?? (has ? "Tick steps off as you go. Empty the box to have a new plan drafted."
-          : !ai ? "Write the steps below, or add your Claude API key in Settings to have a first plan drafted."
-          : busy ? "This takes up to a minute."
+        {busy ? "This takes up to a minute."
+          : !ai ? "Write the steps below, or add your Claude API key in Settings to have a plan drafted."
           : !title ? "Fill in the goal first, then a plan can be drafted from it."
-          : "A first plan from your goal and your numbers. You make it yours.")}
+          : newest?.meta.reality ? newest.meta.reality
+          : "Claude drafts a plan from your goal and your numbers. It goes under your box, not in it: take the steps you want."}
       </small>
     </div>
   );

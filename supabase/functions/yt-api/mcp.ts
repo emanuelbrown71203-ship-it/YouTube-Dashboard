@@ -17,6 +17,7 @@ const INSTRUCTIONS =
   "Save a line they want to remember with add_lines, and a title, thumbnail or intro standard with save_template. " +
   "In notes, outlines, lines and templates, a line that starts with \"- \" shows as a bullet and \"- [ ] \" as a checkbox the owner can tick; use them for steps and checklists. " +
   "Write hooks, what happens, outlines and templates line by line, the way the owner writes: one short thought per line, never a paragraph, with shot directions in [square brackets] on their own lines. " +
+  "The owner builds their own hooks, scripts and titles from pieces of what you write, so what you write for an idea (a hook, what happens, an outline, a thumbnail idea, other titles, notes) is kept as Claude's draft beside their own writing, never in it; they take the lines they want. Set owners_words only when they gave you their own words to save. " +
   "Say what you saved in one short sentence. Write to the owner in plain language: they are a creator, not a developer.";
 
 async function sha256(text: string): Promise<string> {
@@ -89,6 +90,7 @@ const IDEA_FIELDS = {
   target_date: { type: "string", description: "The day to post by, YYYY-MM-DD." },
   notes: { type: "string" },
   make_it: { type: "boolean", description: "true only when the owner has decided to make this video: it goes on their production board. Leave out for an idea they are just keeping. false takes a not-yet-started idea back off the board." },
+  owners_words: { type: "boolean", description: "true only when the hook, what happens, outline, thumbnail idea, other titles and notes here are the owner's own words that they gave you to save: they go into the idea itself. Otherwise (the default) what you wrote is kept as Claude's draft beside their writing, and they take the lines they want." },
 } as const;
 
 const TOOLS = [
@@ -173,7 +175,30 @@ function ideaRow(a: Args) {
     discovery: pick(a.made_for, ["recommended", "search"] as const, null), target_keyword: text(a.search_phrase, 80),
     priority: [1, 2, 3].includes(Number(a.priority)) ? Number(a.priority) : null, target_date: date(a.target_date), notes: text(a.notes, 4000),
     make_it: typeof a.make_it === "boolean" ? a.make_it : null,
+    owners_words: a.owners_words === true,
   };
+}
+
+type IdeaInput = ReturnType<typeof ideaRow>;
+
+/**
+ * What Claude wrote for an idea, unless the owner gave it as their own words: kept as Claude's drafts beside
+ * their writing (yt_drafts), and left out of the idea itself.
+ */
+function splitDrafts(r: IdeaInput): { idea: IdeaInput; drafts: { part: string; body: string }[] } {
+  if (r.owners_words) return { idea: r, drafts: [] };
+  const drafts = [
+    { part: "hook", body: r.hook }, { part: "concept", body: r.concept }, { part: "outline", body: r.outline },
+    { part: "thumbnail", body: r.thumbnail_concept }, { part: "titles", body: r.title_options?.join("\n") ?? null }, { part: "notes", body: r.notes },
+  ].filter((d): d is { part: string; body: string } => Boolean(d.body?.trim()));
+  return { idea: { ...r, hook: null, concept: null, outline: null, thumbnail_concept: null, title_options: undefined, notes: null }, drafts };
+}
+
+async function keepDrafts(sql: Deps["sql"], ideaId: string, drafts: { part: string; body: string }[]): Promise<string[]> {
+  for (const d of drafts) {
+    await sql`insert into public.yt_drafts (idea_id, part, body, made_by) values (${ideaId}, ${d.part}, ${d.body.slice(0, 20000)}, 'claude')`;
+  }
+  return drafts.map((d) => d.part);
 }
 
 async function callTool(deps: Deps, name: string, a: Args): Promise<unknown> {
@@ -197,30 +222,31 @@ async function callTool(deps: Deps, name: string, a: Args): Promise<unknown> {
       return await sql`
         select id, title, format, topic as game, status as stage, priority, target_date, hook, concept, thumbnail_concept as thumbnail_idea,
                title_options as other_titles, (template_check->>'score')::int as template_score, created_at::date as added,
-               (picked_at is not null or status <> 'idea') as making_it
+               (picked_at is not null or status <> 'idea') as making_it,
+               (select coalesce(array_agg(distinct d.part), '{}') from public.yt_drafts d where d.idea_id = yt_ideas.id and d.trashed_at is null) as claude_drafts
         from public.yt_ideas
         where trashed_at is null and not archived and not in_suggested and (${stage}::text is null or status = ${stage})
           and (${a.only_making === true} = false or picked_at is not null or status <> 'idea')
         order by (picked_at is not null or status <> 'idea') desc, status, priority, created_at desc limit 300`;
     }
     case "add_ideas": {
-      const rows = list(a.ideas).slice(0, 25).map(ideaRow);
+      const rows = list(a.ideas).slice(0, 25).map((x) => splitDrafts(ideaRow(x)));
       if (rows.length === 0) throw new HttpError(400, "bad_request", "Give at least one idea.");
       const added = [];
-      for (const r of rows) {
+      for (const { idea: r, drafts } of rows) {
         if (!r.title) throw new HttpError(400, "bad_request", "Every idea needs a title.");
         const [row] = await sql`
           insert into public.yt_ideas (title, format, topic, hook, concept, outline, thumbnail_concept, title_options, discovery, target_keyword, priority, target_date, notes, source, picked_at)
           values (${r.title}, ${r.format ?? "long"}, ${r.topic}, ${r.hook}, ${r.concept}, ${r.outline}, ${r.thumbnail_concept}, ${r.title_options ?? []},
                   ${r.discovery}, ${r.target_keyword}, ${r.priority ?? 2}, ${r.target_date}, ${r.notes}, 'claude', case when ${r.make_it === true} then now() end)
           returning id, title, topic as game, format, picked_at is not null as making_it`;
-        added.push(row);
+        added.push({ ...row, kept_as_claudes_draft: await keepDrafts(sql, row.id, drafts) });
       }
       return { added };
     }
     case "update_idea": {
       const id = uuid(a.id, "The idea");
-      const r = ideaRow(a);
+      const { idea: r, drafts } = splitDrafts(ideaRow(a));
       const stage = pick(a.stage, STATUSES, null);
       const bin = a.move_to_bin === true;
       const [row] = await sql`
@@ -241,7 +267,7 @@ async function callTool(deps: Deps, name: string, a: Args): Promise<unknown> {
         where id = ${id} and trashed_at is null
         returning id, title, topic as game, format, status as stage, (picked_at is not null or status <> 'idea') as making_it, trashed_at is not null as in_bin`;
       if (!row) throw new HttpError(404, "not_found", "No idea with that id is on the board.");
-      return row;
+      return { ...row, kept_as_claudes_draft: await keepDrafts(sql, id, drafts) };
     }
     case "list_lines":
       return await sql`

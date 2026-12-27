@@ -497,20 +497,20 @@ describe("growth", () => {
   });
 
   it("reads the daily idea swings from the owner's own template, and picks today's idea to upgrade", async () => {
-    const { parseSwings, pickUpgrade, streak, doneOn, bestScore, nextSwing, swingHint, timeLeft, upgradeNote, upgradeOf } = await import("../src/lib/swings.ts");
-    // An upgrade keeps its before and after in the idea's notes, so it can be shown again later.
-    const line = upgradeNote("2026-12-23", ["Proven hook", "Stakes in one line"], "Can AI Stop Me From Beating Elden Ring", "Can 4 People With 0 Hours Beat Elden Ring? One death ends it");
-    expect(line).toBe('- Upgrade swing (2026-12-23): Proven hook; Stakes in one line. Was "Can AI Stop Me From Beating Elden Ring"');
-    const upgraded = { title: "Can 4 People With 0 Hours Beat Elden Ring? One death ends it", notes: `Older note\n${line}` };
-    expect(upgradeOf(upgraded, "2026-12-23")).toEqual({ before: "Can AI Stop Me From Beating Elden Ring", gameBefore: null, levers: ["Proven hook", "Stakes in one line"] });
-    expect(upgradeNote("2026-12-23", ["Big community"], "Same", "Same")).toBe("- Upgrade swing (2026-12-23): Big community");
-    expect(upgradeOf({ title: "Same", notes: "- Upgrade swing (2026-12-23): Big community" }, "2026-12-23")).toEqual({ before: null, gameBefore: null, levers: ["Big community"] });
-    expect(upgradeOf(upgraded, "2026-12-24")).toBeNull();
-    // A title with quotes in it, and a move to another game.
-    const moved = upgradeNote("2026-12-23", ["Proven hook"], 'Can I Beat "Every" Poppy Playtime Chapter?', "Can I Beat EVERY Valheim Biome In 24 Hours?", "Poppy Playtime", "Valheim");
-    expect(moved).toBe('- Upgrade swing (2026-12-23): Proven hook. Was "Can I Beat "Every" Poppy Playtime Chapter?". Moved from Poppy Playtime');
-    expect(upgradeOf({ title: "x", notes: moved }, "2026-12-23")).toEqual({ before: 'Can I Beat "Every" Poppy Playtime Chapter?', gameBefore: "Poppy Playtime", levers: ["Proven hook"] });
-    expect(upgradeNote("2026-12-23", ["Proven hook"], "A", "A", "Elden Ring", "Elden Ring")).toBe("- Upgrade swing (2026-12-23): Proven hook");
+    const { parseSwings, pickUpgrade, streak, doneOn, bestScore, nextSwing, swingHint, timeLeft, upgradeChange, upgradeOf } = await import("../src/lib/swings.ts");
+    // An upgrade keeps its before on the swing itself, never in the idea's notes (the owner's own words).
+    const change = upgradeChange("Can AI Stop Me From Beating Elden Ring", "Can 4 People With 0 Hours Beat Elden Ring? One death ends it", "Elden Ring", "Elden Ring");
+    expect(change).toEqual({ before_title: "Can AI Stop Me From Beating Elden Ring", before_topic: null });
+    const row = { id: "1", day: "2026-12-23", kind: "upgrade" as const, idea_id: "x", levers: ["Proven hook"], ...change };
+    expect(upgradeOf(row)).toEqual({ before: "Can AI Stop Me From Beating Elden Ring", gameBefore: null, moved: false, levers: ["Proven hook"] });
+    expect(upgradeChange("Same", "Same ")).toEqual({ before_title: null, before_topic: null });
+    // A title with quotes in it, and a move to another game; a move from no game says so.
+    const moved = upgradeChange('Can I Beat "Every" Poppy Playtime Chapter?', "Can I Beat EVERY Valheim Biome In 24 Hours?", "Poppy Playtime", "Valheim");
+    expect(moved).toEqual({ before_title: 'Can I Beat "Every" Poppy Playtime Chapter?', before_topic: "Poppy Playtime" });
+    expect(upgradeOf({ ...row, ...moved })).toMatchObject({ gameBefore: "Poppy Playtime", moved: true });
+    expect(upgradeOf({ ...row, ...upgradeChange("A", "A", null, "Valheim") })).toMatchObject({ before: null, gameBefore: "no game", moved: true });
+    // Rows from before the change carry neither.
+    expect(upgradeOf({ id: "2", day: "2026-12-20", kind: "upgrade", idea_id: "y", levers: [] })).toEqual({ before: null, gameBefore: null, moved: false, levers: [] });
     // One swing after another, in the routine's order; after the last open one, round to any left.
     const order = ["full", "segment", "short", "upgrade"] as const;
     expect(nextSwing([...order], new Set())).toBe("full");
@@ -1063,5 +1063,40 @@ describe("Premiere markers for the editor", () => {
       "   Chapter 2",
       "",
     ].join("\n"));
+  });
+});
+
+describe("Claude's drafts, apart from the owner's writing", () => {
+  it("adds only the lines the owner taps, to the end of their own words, never twice", async () => {
+    const { addLine, addLines, inMine } = await import("../src/lib/drafts.ts");
+    const mine = "I beat Elden Ring with only merchant items.\n[cut to the merchant]";
+    expect(addLine(mine, "No weapons from the world.")).toBe(`${mine}\nNo weapons from the world.`);
+    expect(addLine("", "First line")).toBe("First line");
+    expect(addLine("Mine  \n\n", "Next")).toBe("Mine\nNext");
+    // A line already in theirs counts however it is marked, spaced, cased or quoted.
+    expect(inMine("- [ ] i beat elden ring with only  merchant items.", mine)).toBe(true);
+    expect(inMine("It’s “hard”", "it's \"hard\"")).toBe(true);
+    expect(inMine("Something new", mine)).toBe(false);
+    expect(inMine("   ", mine)).toBe(false);
+    expect(addLines(mine, ["[cut to the merchant]", "One death ends it.", "", "One death ends it."])).toBe(`${mine}\nOne death ends it.`);
+  });
+
+  it("shows a draft line by line, with gaps, directions and sub-points marked", async () => {
+    const { draftLines, wordLines, lineCount, titleItems, ofPart } = await import("../src/lib/drafts.ts");
+    const body = "- Beat 1: the merchant\n  - He sells one club.\n\n\n[zoom on the price]\nThe end\n\n";
+    expect(draftLines(body)).toEqual([
+      { text: "- Beat 1: the merchant", gap: false, direction: false, sub: false },
+      { text: "  - He sells one club.", gap: false, direction: false, sub: true },
+      { text: "", gap: true, direction: false, sub: false },
+      { text: "[zoom on the price]", gap: false, direction: true, sub: false },
+      { text: "The end", gap: false, direction: false, sub: false },
+    ]);
+    expect(wordLines(body)).toHaveLength(4);
+    expect(lineCount("One")).toBe("1 line");
+    // Titles keep the why and the emotions the title helper gave them.
+    const items = titleItems({ body: "Title A\nTitle B", meta: { items: [{ title: "Title B", why: "Clear stakes", emotions: ["fear"] }] } });
+    expect(items).toEqual([{ title: "Title A" }, { title: "Title B", why: "Clear stakes", emotions: ["fear"] }]);
+    const d = (id: string, part: "hook" | "titles", at: string) => ({ id, part, body: "x", made_by: "claude" as const, meta: {}, created_at: at, idea_id: "i", goal_id: null });
+    expect(ofPart([d("1", "hook", "2026-12-01"), d("2", "titles", "2026-12-02"), d("3", "hook", "2026-12-03")], "hook").map((x) => x.id)).toEqual(["3", "1"]);
   });
 });

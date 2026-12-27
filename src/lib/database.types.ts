@@ -221,6 +221,42 @@ export type Database = {
         };
         Relationships: [];
       };
+      yt_drafts: {
+        Row: {
+          id: string;
+          idea_id: string | null;
+          goal_id: string | null;
+          part: string;
+          body: string;
+          made_by: string;
+          meta: Json;
+          created_at: string;
+          trashed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          idea_id?: string | null;
+          goal_id?: string | null;
+          part: string;
+          body: string;
+          made_by: string;
+          meta?: Json;
+          created_at?: string;
+          trashed_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          idea_id?: string | null;
+          goal_id?: string | null;
+          part?: string;
+          body?: string;
+          made_by?: string;
+          meta?: Json;
+          created_at?: string;
+          trashed_at?: string | null;
+        };
+        Relationships: [];
+      };
       yt_editor_docs: {
         Row: {
           idea_id: string;
@@ -1031,6 +1067,8 @@ export type Database = {
           levers: string[];
           created_at: string;
           trashed_at: string | null;
+          before_title: string | null;
+          before_topic: string | null;
         };
         Insert: {
           id?: string;
@@ -1040,6 +1078,8 @@ export type Database = {
           levers?: string[];
           created_at?: string;
           trashed_at?: string | null;
+          before_title?: string | null;
+          before_topic?: string | null;
         };
         Update: {
           id?: string;
@@ -1049,6 +1089,8 @@ export type Database = {
           levers?: string[];
           created_at?: string;
           trashed_at?: string | null;
+          before_title?: string | null;
+          before_topic?: string | null;
         };
         Relationships: [];
       };

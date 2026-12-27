@@ -761,8 +761,6 @@ button.nav-link { border: 0; background: none; font-family: inherit; font-size: 
 
 /* The script starter in the idea editor. */
 .script-starter { display: flex; flex-direction: column; gap: 10px; }
-.script-draft { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
-.script-draft-part { padding-top: 8px; border-top: 1px solid var(--line); }
 
 /* Upload rhythm (Goals page and Home). */
 .rhythm-row { align-items: center; gap: 12px; }
@@ -1111,3 +1109,32 @@ button.nb-step { cursor: pointer; }
 .sw-was { font-size: 13.5px; color: var(--ink-3); text-decoration: line-through; }
 @media (prefers-reduced-motion: reduce) { .sw-step, .sw-tick, .sw-upgraded { animation: none; } .sw-timer-fill, .sw-bar-line, .sw-dots span { transition: none; } }
 @media (max-width: 620px) { .sw-card { padding: 18px 16px; border-radius: 16px; } .sw-prompt { font-size: 22px; } }
+
+/* Claude's drafts: kept in their own block under the owner's box, never in it. A dashed edge and a tint
+   set them apart from the owner's writing; each line is a button that adds it to theirs. */
+.claude-draft { border: 1.5px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: var(--radius); background: var(--accent-soft); margin: 10px 0 4px; min-width: 0; }
+.claude-draft.open { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.claude-draft-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; background: none; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; min-height: 44px; }
+.claude-badge { flex: none; font-size: 12px; font-weight: 700; color: var(--accent-strong); background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 999px; padding: 1px 8px; }
+.claude-draft-name { font-weight: 650; }
+.claude-draft-sum { color: var(--ink-3); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claude-draft-chev { flex: none; color: var(--ink-3); }
+.claude-draft-body { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.claude-draft-help { margin: 0; font-size: 13px; color: var(--ink-3); }
+.claude-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.claude-gap { height: 8px; }
+.claude-line { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; background: var(--surface); border: 1px solid transparent; border-radius: var(--radius-s); padding: 8px 10px; font: inherit; font-size: 15px; line-height: 1.4; color: var(--ink); cursor: pointer; min-height: 40px; }
+.claude-line:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.claude-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.claude-line.sub { padding-left: 28px; }
+.claude-line.direction .claude-text { font-style: italic; color: var(--ink-3); }
+.claude-line.taken { background: transparent; color: var(--ink-3); cursor: default; }
+.claude-plus { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; font-size: 15px; line-height: 1; background: var(--accent); color: var(--on-accent); margin-top: 1px; }
+.claude-line.taken .claude-plus { background: none; color: var(--good); }
+.claude-text { min-width: 0; overflow-wrap: anywhere; }
+.claude-draft-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+.claude-earlier { border-top: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); padding-top: 8px; }
+.claude-earlier > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--accent-strong); min-height: 32px; display: flex; align-items: center; }
+.claude-earlier-one { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.claude-title { background: var(--surface); }
+.claude-tag { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-soft); color: var(--accent-strong); }

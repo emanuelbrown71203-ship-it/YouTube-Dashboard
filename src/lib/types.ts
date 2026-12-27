@@ -162,7 +162,13 @@ export interface RefInput {
   image?: string;
   image_small?: string;
 }
-export type IdeaDraft = Partial<Omit<Idea, "id" | "created_at" | "updated_at">> & { id?: string; title: string; pending_refs?: RefInput[] };
+export type IdeaDraft = Partial<Omit<Idea, "id" | "created_at" | "updated_at">> & {
+  id?: string;
+  title: string;
+  pending_refs?: RefInput[];
+  /** Claude's drafts for an idea not saved yet: they are kept once it is. */
+  pending_drafts?: import("./drafts.ts").NewDraft[];
+};
 
 export interface ReportRow {
   [column: string]: string | number;

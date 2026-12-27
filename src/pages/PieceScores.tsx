@@ -79,7 +79,7 @@ export function TitleScore(props: { form: IdeaDraft; kept: string[]; onScored: (
             label="Titles to try" items={check.to_try}
             action={(line) => (
               <button type="button" className="btn btn-quiet btn-small" disabled={props.kept.includes(line) || titles.length >= 6} onClick={() => props.onKeep(line)}>
-                {props.kept.includes(line) ? "Kept" : "Keep as an option"}
+                {props.kept.includes(line) ? "In yours" : "Add to my titles"}
               </button>
             )}
           />

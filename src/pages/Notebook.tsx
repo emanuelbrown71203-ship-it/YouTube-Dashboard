@@ -11,6 +11,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, type TouchEvent, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ClaudeDraft, DraftsProvider } from "../components/drafts.tsx";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, FormatTag, Icon, Loading, Mult, useToast } from "../components/ui.tsx";
 import type { IntroCheck, PieceReading, TitleCheck } from "../lib/api.ts";
@@ -252,10 +253,12 @@ export function Notebook() {
           aria-label={page.kind === "idea" ? `${entry.label}, ${PAGE_NAMES[page.page]}` : entry.label}
         >
           {page.kind === "idea" && plan ? (
-            <VideoPage
-              kind={page.page} idea={page.idea} plan={plan} scores={scores.get(page.idea.id)}
-              save={saveTo(page.idea)} keep={keepOn(page.idea)} goto={goPage} onEditAll={() => setEditing(page.idea)}
-            />
+            <DraftsProvider ideaId={page.idea.id}>
+              <VideoPage
+                kind={page.page} idea={page.idea} plan={plan} scores={scores.get(page.idea.id)}
+                save={saveTo(page.idea)} keep={keepOn(page.idea)} goto={goPage} onEditAll={() => setEditing(page.idea)}
+              />
+            </DraftsProvider>
           ) : page.kind === "note" ? (
             <>
               <PaperText
@@ -510,7 +513,7 @@ function TitlePage({ idea, scores, save, keep }: PageProps) {
           </ul>
         )}
       />
-      <div className="nb-card">
+      <div className="nb-card claude-card">
         <TitleHelper
           draft={idea} game={game} kept={options}
           onUse={(t) => use(t)}
@@ -532,7 +535,10 @@ function IntroPage({ idea, keep, save }: PageProps) {
   return (
     <>
       <p className="nb-help">The first 5 seconds, one line at a time. Directions for your editor go in [brackets].</p>
-      <PaperText label="Hook" kind="lines" value={idea.hook} empty="Tap to write the hook" hint={<TemplateHint kind="intro" />} onSave={(v) => save({ hook: v })} />
+      <PaperText
+        label="Hook" kind="lines" value={idea.hook} empty="Tap to write the hook" hint={<TemplateHint kind="intro" />} onSave={(v) => save({ hook: v })}
+        claude={(mine, add) => <ClaudeDraft part="hook" mine={mine} onAdd={add} />}
+      />
       <div className="nb-card">
         <IntroScore form={idea} onScored={(check: IntroCheck, at: string) => keep({ intro_check: check, intro_checked_at: at })} />
       </div>
@@ -543,9 +549,15 @@ function IntroPage({ idea, keep, save }: PageProps) {
 function ScriptPage({ idea, save, keep }: PageProps) {
   return (
     <>
-      <div className="nb-card"><ScriptStarter form={idea} onUse={(part, value) => void save({ [part]: value })} /></div>
-      <PaperText label="What happens" kind="note" value={idea.concept} empty="Tap to write what happens: the challenge, the stakes, how it ends" onSave={(v) => save({ concept: v })} onTick={(t) => void save({ concept: t })} />
-      <PaperText label="Outline" kind="note" value={idea.outline} empty="Tap to outline the beats, in the order they happen" minHeight={160} onSave={(v) => save({ outline: v })} onTick={(t) => void save({ outline: t })} />
+      <div className="nb-card"><ScriptStarter form={idea} where="notebook" /></div>
+      <PaperText
+        label="What happens" kind="note" value={idea.concept} empty="Tap to write what happens: the challenge, the stakes, how it ends" onSave={(v) => save({ concept: v })} onTick={(t) => void save({ concept: t })}
+        claude={(mine, add) => <ClaudeDraft part="concept" mine={mine} onAdd={add} />}
+      />
+      <PaperText
+        label="Outline" kind="note" value={idea.outline} empty="Tap to outline the beats, in the order they happen" minHeight={160} onSave={(v) => save({ outline: v })} onTick={(t) => void save({ outline: t })}
+        claude={(mine, add) => <ClaudeDraft part="outline" mine={mine} onAdd={add} />}
+      />
       <div className="nb-card"><ScriptScore form={idea} onScored={(check: PieceReading) => keep({ script_check: check })} /></div>
     </>
   );
@@ -554,7 +566,10 @@ function ScriptPage({ idea, save, keep }: PageProps) {
 function ThumbnailPage({ idea, save }: PageProps) {
   return (
     <>
-      <PaperText label="Thumbnail idea" kind="lines" value={idea.thumbnail_concept} empty="Tap to write what the picture shows, and the two or three words on it" hint={<TemplateHint kind="thumbnail" />} onSave={(v) => save({ thumbnail_concept: v })} />
+      <PaperText
+        label="Thumbnail idea" kind="lines" value={idea.thumbnail_concept} empty="Tap to write what the picture shows, and the two or three words on it" hint={<TemplateHint kind="thumbnail" />} onSave={(v) => save({ thumbnail_concept: v })}
+        claude={(mine, add) => <ClaudeDraft part="thumbnail" mine={mine} onAdd={add} />}
+      />
       <div className="nb-card"><MyThumbnails idea={idea} /></div>
       <div className="nb-card"><IdeaRefs idea={idea} onPending={() => {}} /></div>
     </>
@@ -569,6 +584,7 @@ function NotesPage({ idea, save, next }: PageProps & { next: ReactNode }) {
       <PaperText
         label="Notes" heading kind="note" value={idea.notes} empty="Tap to write anything else about this video"
         onSave={(v) => save({ notes: v })} onTick={(t) => void save({ notes: t })}
+        claude={(mine, add) => <ClaudeDraft part="notes" mine={mine} onAdd={add} />}
         under={(
           <>
             {next}
@@ -629,6 +645,12 @@ function PaperText(props: {
   below?: (draft: string) => ReactNode;
   /** The owner's writing shown another way (a list with buttons, a link), off the ruled lines. */
   view?: (value: string) => ReactNode;
+  /**
+   * Claude's draft of this part, under the owner's writing and never in it. `mine` is their text as it
+   * stands (what they are typing, when the box is open); `add` puts lines they tap into the open box, or
+   * saves them at the end of their writing.
+   */
+  claude?: (mine: string, add: (next: string) => void) => ReactNode;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -695,6 +717,10 @@ function PaperText(props: {
             : value}
         </div>
       )}
+      {props.claude?.(draft ?? value, (next) => {
+        if (draft !== null) setDraft(next);
+        else void props.onSave(next);
+      })}
     </section>
   );
 }

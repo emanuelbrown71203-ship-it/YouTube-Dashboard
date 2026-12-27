@@ -382,7 +382,17 @@ describe.skipIf(!dbUrl)("yt-api against a local database", () => {
     const added = await tool("add_ideas", { ideas: [{ title: "Connector idea", game: "Elden Ring", format: "short", hook: "Open on the fall", other_titles: ["B", "C"] }, { title: "Second one" }] });
     expect(added.out.added).toHaveLength(2);
     const [idea] = await sql`select title, format, topic, hook, title_options, source, status from public.yt_ideas where id = ${added.out.added[0].id}`;
-    expect(idea).toMatchObject({ title: "Connector idea", format: "short", topic: "Elden Ring", hook: "Open on the fall", title_options: ["B", "C"], source: "claude", status: "idea" });
+    // What Claude wrote is kept as Claude's draft beside the owner's own writing, never in their boxes.
+    expect(idea).toMatchObject({ title: "Connector idea", format: "short", topic: "Elden Ring", hook: null, title_options: [], source: "claude", status: "idea" });
+    expect(added.out.added[0].kept_as_claudes_draft).toEqual(["hook", "titles"]);
+    const drafts = await sql`select part, body, made_by from public.yt_drafts where idea_id = ${added.out.added[0].id} order by part`;
+    expect(drafts.map((d: Record<string, unknown>) => ({ ...d }))).toEqual([{ part: "hook", body: "Open on the fall", made_by: "claude" }, { part: "titles", body: "B\nC", made_by: "claude" }]);
+    // The owner's own words, given to Claude to save, go into the idea itself.
+    const theirs = await tool("add_ideas", { ideas: [{ title: "Their own hook", hook: "My words", owners_words: true }] });
+    expect((await sql`select hook from public.yt_ideas where id = ${theirs.out.added[0].id}`)[0].hook).toBe("My words");
+    expect(theirs.out.added[0].kept_as_claudes_draft).toEqual([]);
+    await tool("update_idea", { id: theirs.out.added[0].id, concept: "Claude's take", move_to_bin: true });
+    expect((await sql`select concept from public.yt_ideas where id = ${theirs.out.added[0].id}`)[0].concept).toBeNull();
     // A new idea is only an idea. It goes on the production board when the owner decides to make it.
     expect(added.out.added.map((i: { making_it: boolean }) => i.making_it)).toEqual([false, false]);
     expect((await tool("list_ideas", { only_making: true })).out.map((i: { title: string }) => i.title)).not.toContain("Connector idea");
@@ -396,7 +406,8 @@ describe.skipIf(!dbUrl)("yt-api against a local database", () => {
     const moved = await tool("update_idea", { id: added.out.added[0].id, stage: "scripting", game: "Cuphead" });
     expect(moved.out).toMatchObject({ stage: "scripting", game: "Cuphead", in_bin: false, making_it: true });
     expect((await tool("list_ideas", { only_making: true })).out.map((i: { title: string }) => i.title)).toContain("Connector idea");
-    expect((await sql`select hook from public.yt_ideas where id = ${added.out.added[0].id}`)[0].hook).toBe("Open on the fall");
+    expect((await sql`select hook from public.yt_ideas where id = ${added.out.added[0].id}`)[0].hook).toBeNull();
+    expect((await tool("list_ideas")).out.find((i: { title: string }) => i.title === "Connector idea").claude_drafts.sort()).toEqual(["hook", "titles"]);
     expect((await tool("update_idea", { id: added.out.added[1].id, move_to_bin: true })).out.in_bin).toBe(true);
     expect((await sql`select count(*)::int as n from public.yt_ideas where id = ${added.out.added[1].id} and trashed_at is not null`)[0].n).toBe(1);
     expect((await tool("list_ideas")).out.map((i: { title: string }) => i.title)).toContain("Connector idea");

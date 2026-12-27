@@ -13,7 +13,7 @@ import { Loading, useToast } from "../components/ui.tsx";
 import { addSwing, getSwings, saveIdea } from "../lib/api.ts";
 import { keys, useIdeas } from "../lib/hooks.ts";
 import {
-  bestScore, doneOn, localDay, nextSwing, parseSwings, pickUpgrade, streak, swingHint, type SwingKind, type SwingPart, type SwingRow, timeLeft, upgradeNote, upgradeOf,
+  bestScore, doneOn, localDay, nextSwing, parseSwings, pickUpgrade, streak, swingHint, type SwingKind, type SwingPart, type SwingRow, timeLeft, upgradeChange, upgradeOf,
 } from "../lib/swings.ts";
 import type { Idea, IdeaDraft } from "../lib/types.ts";
 import { ScoreChips, useDraftScores, useIdeaScores } from "./Pulse.tsx";
@@ -121,10 +121,10 @@ export function DailySwings() {
       {!started ? (
         <StartCard parts={guide.parts} onStart={day.start} />
       ) : part === null ? (
-        <DoneCard rows={rows.filter((r) => r.day === today)} ideas={ideas.data ?? []} days={streak(rows, today)} today={today} />
+        <DoneCard rows={rows.filter((r) => r.day === today)} ideas={ideas.data ?? []} days={streak(rows, today)} />
       ) : doneNow.has(part.kind) && !open.has(part.kind) ? (
         <DoneSwing
-          part={part} rows={rows.filter((r) => r.day === today && r.kind === part.kind)} ideas={ideas.data ?? []} today={today}
+          part={part} rows={rows.filter((r) => r.day === today && r.kind === part.kind)} ideas={ideas.data ?? []}
           next={nextSwing(order, doneNow, part.kind)} onAnother={() => keepOpen(part.kind)} onNext={() => setChosen(nextSwing(order, doneNow, part.kind))}
         />
       ) : part.kind === "upgrade" ? (
@@ -421,14 +421,11 @@ function UpgradeSwing(props: {
     try {
       const renamed = Boolean(newTitle) && newTitle !== it.title;
       const moved = newGame !== (it.topic ?? "");
-      const note = upgradeNote(props.today, names, it.title, newTitle, it.topic, newGame || null);
-      // The old title is kept as an option, so nothing the owner wrote is lost.
+      // The old title is kept as an option, so nothing the owner wrote is lost. What the upgrade changed is
+      // kept on the swing itself, not written into the idea's notes (those are the owner's own words).
       const options = renamed ? [it.title, ...(it.title_options ?? []).filter((o) => o !== it.title && o !== newTitle)].slice(0, 5) : it.title_options ?? [];
-      await saveIdea({
-        id: it.id, title: renamed ? newTitle : it.title, title_options: options, notes: [it.notes?.trim(), note].filter(Boolean).join("\n"),
-        ...(moved ? { topic: newGame || null } : {}),
-      });
-      await addSwing({ day: props.today, kind: "upgrade", idea_id: it.id, levers: names });
+      await saveIdea({ id: it.id, title: renamed ? newTitle : it.title, title_options: options, ...(moved ? { topic: newGame || null } : {}) });
+      await addSwing({ day: props.today, kind: "upgrade", idea_id: it.id, levers: names, ...upgradeChange(it.title, newTitle, it.topic, newGame || null) });
       props.onSaved();
       setUpgraded({
         id: it.id, levers: names,
@@ -589,7 +586,7 @@ function UpgradedCard({ upgrade, next, onNext }: { upgrade: Upgrade; next: Swing
         </div>
       </div>
       <BeforeAfter before={upgrade.before} after={upgrade.after} />
-      <p className="sw-sub">{renamed ? "The old title is kept in Other titles." : "The title stays as it was."} The lever is noted on the idea.</p>
+      <p className="sw-sub">{renamed ? "The old title is kept in Other titles." : "The title stays as it was."} The lever is kept with today's swings, not in your notes.</p>
       <div className="sw-foot">
         <a className="btn btn-quiet" href={`#/ideas?edit=${upgrade.id}&open=titles`}>Open it</a>
         <button type="button" className="btn btn-primary sw-next" onClick={onNext}>{next ? `Next: ${SHORT[next]} ›` : "Finish ›"}</button>
@@ -599,8 +596,8 @@ function UpgradedCard({ upgrade, next, onNext }: { upgrade: Upgrade; next: Swing
 }
 
 /** A swing already done today: what it made (an upgrade before and after), with "Do another" and the next swing. */
-function DoneSwing({ part, rows, ideas, today, next, onAnother, onNext }: {
-  part: SwingPart; rows: SwingRow[]; ideas: Idea[]; today: string; next: SwingKind | null; onAnother: () => void; onNext: () => void;
+function DoneSwing({ part, rows, ideas, next, onAnother, onNext }: {
+  part: SwingPart; rows: SwingRow[]; ideas: Idea[]; next: SwingKind | null; onAnother: () => void; onNext: () => void;
 }) {
   const scores = useIdeaScores(ideas);
   const made = rows.map((r) => ({ row: r, idea: ideas.find((i) => i.id === r.idea_id) })).filter((m): m is { row: SwingRow; idea: Idea } => Boolean(m.idea));
@@ -615,12 +612,12 @@ function DoneSwing({ part, rows, ideas, today, next, onAnother, onNext }: {
       </div>
       {made.length === 0 ? <p className="sw-sub">Saved with your ideas.</p> : made.map(({ row, idea }) => {
         if (part.kind === "upgrade") {
-          const up = upgradeOf(idea, today);
+          const up = upgradeOf(row);
           const now = scores.get(idea.id);
           return (
             <div key={row.id} className="sw-done-item">
               <BeforeAfter
-                before={{ title: up?.before ?? idea.title, game: up?.gameBefore ?? idea.topic }}
+                before={{ title: up.before ?? idea.title, game: up.moved ? up.gameBefore : idea.topic }}
                 after={{ title: idea.title, game: idea.topic, history: now?.history.value, recommended: now?.recommended.value ?? undefined }}
               />
               <div className="sw-done-meta">
@@ -648,7 +645,7 @@ function DoneSwing({ part, rows, ideas, today, next, onAnother, onNext }: {
   );
 }
 
-function DoneCard({ rows, ideas, days, today }: { rows: { kind: SwingKind; idea_id: string | null }[]; ideas: Idea[]; days: number; today: string }) {
+function DoneCard({ rows, ideas, days }: { rows: SwingRow[]; ideas: Idea[]; days: number }) {
   return (
     <section className="sw-card sw-saved">
       <div className="sw-tick" aria-hidden="true">✓</div>
@@ -659,13 +656,13 @@ function DoneCard({ rows, ideas, days, today }: { rows: { kind: SwingKind; idea_
           {rows.map((r, i) => {
             const idea = ideas.find((x) => x.id === r.idea_id);
             // An upgrade shows what it changed: the new title, and the old one under it.
-            const up = idea && r.kind === "upgrade" ? upgradeOf(idea, today) : null;
+            const up = idea && r.kind === "upgrade" ? upgradeOf(r) : null;
             return (
               <li key={i}>
                 <span className="muted">{SHORT[r.kind]}</span>
                 {idea ? <a href={`#/ideas?edit=${idea.id}`}>{idea.title}</a> : <span>Saved</span>}
                 {up?.before ? <span className="sw-was">Was: {up.before}</span> : null}
-                {up?.gameBefore && idea ? <span className="sw-was-game">Moved from {up.gameBefore} to {idea.topic ?? "no game"}</span> : null}
+                {up?.moved && idea ? <span className="sw-was-game">Moved from {up.gameBefore} to {idea.topic ?? "no game"}</span> : null}
               </li>
             );
           })}

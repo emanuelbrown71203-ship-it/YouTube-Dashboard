@@ -48,7 +48,8 @@ research and the last sync. Every table and view has a comment explaining it;
 | `yt_scripts` | Scripts the owner wrote for past videos (`title`, `topic`, `body`, `source_url`, and `video_id`: the upload it was for, which the owner picks on My scripts, so how that video did counts in their track record): their intros, the beats they hand their editor with directions in brackets, and voiceover written against the cut. Playbook → My scripts. The script starter reads the two closest (same game first) to write in their voice. |
 | `yt_editor_notes` | Notes for the owner's editor, read from markers they export from Premiere Pro, kept per video idea (`idea_id`, `name` = which cut, `markers` = `{at, end, name, note, type}`). Idea editor → For my editor, and Ideas → For my editor. |
 | `yt_editor_docs` | The Google Doc each video's notes for the editor went into (`idea_id`, `doc_id`, `doc_url`, `pushed_at`). Written only by the server. |
-| `yt_swings` | Daily idea swings done (`day` = the owner's own date, `kind` = full, segment, short or upgrade, `idea_id` = the idea it wrote or upgraded, `levers` ticked on an upgrade). Ideas a swing wrote have `source = 'swing'`. |
+| `yt_swings` | Daily idea swings done (`day` = the owner's own date, `kind` = full, segment, short or upgrade, `idea_id` = the idea it wrote or upgraded, `levers` ticked on an upgrade, and on an upgrade `before_title` and `before_topic`: the title and game before, when they changed). Ideas a swing wrote have `source = 'swing'`. |
+| `yt_drafts` | Claude's drafts, kept apart from the owner's own writing: what the script starter, the title helper, "Draft a plan", a kept suggestion or Claude (through the connector) wrote for an idea (`idea_id`) or a goal (`goal_id`). `part` = `hook`, `concept`, `outline`, `titles` (one per line), `thumbnail`, `notes` or `plan`; `made_by` says which helper; the newest of each part is shown. The idea's or goal's own fields hold only what the owner wrote or took. |
 | `yt_rhythm` | The owner's upload rhythm: one target per format (`long`, `short`, `live`), "post at least every `every_days` days". `active = false` switches one off. Home shows the days since the last upload of that format against it. |
 
 `yt_v_videos` also carries `topic` (the game), `estimated_revenue`, `feeders`
@@ -98,6 +99,14 @@ free and the owner has said to use them whenever a score needs them.
   decided to make it: that puts it on the production board (Group by Stage),
   where `status` says how far along it is (`idea` = picked, not started).
   Never set `status` past `idea` without `picked_at`.
+  **Anything you write for an idea goes in `yt_drafts`, not in the idea.**
+  A hook, what happens, an outline, a thumbnail idea, other titles or notes
+  that you wrote are inserted as Claude's drafts (`idea_id`, `part`, `body`,
+  `made_by = 'claude'`); the idea gets only its title, game, format and the
+  rest. The owner builds their own from pieces of what you write ("I'm not
+  going to take your actual intro. I'm going to nitpick and take pieces from
+  it and then build my own"), and your text stacked on theirs was confusing.
+  Write into the idea's own fields only words the owner gave you to save.
   Rows with `in_suggested = true` are suggestions the dashboard wrote that
   wait in the Suggested tab; they are not the owner's ideas until kept
   (`in_suggested = false`). `suggestion` says why each was suggested.
@@ -140,7 +149,7 @@ free and the owner has said to use them whenever a score needs them.
 
 - `src/`: Vite + React + TypeScript. Reads go straight to Supabase with the
   publishable key; row level security lets only owners in.
-- `supabase/migrations/`: twenty-six files, all `yt_` objects. No statement in them
+- `supabase/migrations/`: twenty-seven files, all `yt_` objects. No statement in them
   removes a table, a column or a row (017 only lets `yt_idea_refs.video_id` be
   empty, for screenshots).
 - `supabase/functions/yt-api/`: one edge function, deployed with JWT
@@ -172,7 +181,10 @@ free and the owner has said to use them whenever a score needs them.
   `google_scopes`; the sync skips what was not granted.
 - Claude's connector (`mcp.ts`) is a Model Context Protocol server at
   `/mcp/<secret>`, for the owner's Claude app: it reads the briefing and
-  adds or edits ideas, lines and templates. The secret is made in Settings,
+  adds or edits ideas, lines and templates. A hook, what happens, outline,
+  thumbnail idea, other titles or notes it is given go to Claude's drafts
+  (`yt_drafts`, `made_by = 'claude'`) unless the call says `owners_words`:
+  the owner's own words, given to Claude to save. The secret is made in Settings,
   shown once and stored only as a hash (`mcp_token_hash` in `yt_private`).
   Whoever holds the address can use the tools, so keep them to reading the
   briefing and writing the owner's own notes: nothing that removes a row,
@@ -228,7 +240,9 @@ free and the owner has said to use them whenever a score needs them.
   style) or hype titles whatever the AI wrote, falling back to a clear alternative, and
   `isRepeat` drops the same video however it is worded (titles that differ
   in a number, like "Act 2" and "Act 3", are different videos). Keep sends
-  one to the board; Not for me bins it and rules out only that video (the
+  one to the board with the title the owner picked, and moves the rest of
+  what the AI wrote (the pitch, the other titles) to Claude's drafts, so
+  their own boxes start empty (`keepSuggestion` in `src/lib/api.ts`); Not for me bins it and rules out only that video (the
   AI is told not to read it as that kind of challenge, title or format failing);
   ones left alone for 21 days are retired (`suggestion.expired`), which does
   not count as turned down. The tab shows only the newest batch on top (with
@@ -249,9 +263,10 @@ free and the owner has said to use them whenever a score needs them.
   many steps are done (on Home only that line, never the whole plan); a goal
   of their own, with no number to reach, shows its steps as its progress bar.
   "Draft a plan" in the goal editor (`/ai/plan`, `draftGoalPlan` in
-  `growth.ts`) writes a first plan for a goal with none yet, from the
-  channel's numbers, one kind of video at a time, with the owner's templates
-  and lines, and says in one sentence how realistic the goal is.
+  `growth.ts`) writes a plan from the channel's numbers, one kind of video
+  at a time, with the owner's templates and lines, and says in one sentence
+  how realistic the goal is. It is kept as Claude's plan under the owner's
+  plan box, never in it; they tap the steps they want.
 - The script starter (Script fold in the idea editor; `/ai/script`) drafts
   a hook, what happens and timed beats with a shots checklist, from the
   idea, the owner's intro templates, the idea's YouTube check, their best
@@ -259,8 +274,9 @@ free and the owner has said to use them whenever a score needs them.
   scripts (`pastScripts` in `ideas.ts`: same game first, then newest; the
   opening and the ending of each), so the draft takes their voice and habits:
   short spoken lines, a viewer's doubt in quotes answered straight after,
-  callbacks, named threats, and directions for the editor in brackets. It fills empty parts and only offers
-  the rest: it never overwrites what the owner wrote. Once the idea has cuts
+  callbacks, named threats, and directions for the editor in brackets. The
+  draft never goes into the owner's boxes: it is kept as Claude's draft
+  under each one (the hook's on the notebook's Intro page). Once the idea has cuts
   brought in from Premiere (`cutNotes` in `ideas.ts`), the button reads
   "Draft from Cut N": the beats follow the newest cut's own timeline, every
   note left on it becomes a direction for the editor or the voiceover for
@@ -364,8 +380,9 @@ free and the owner has said to use them whenever a score needs them.
   that names another of their games offers to move the idea there, and
   Change picks any game (the owner once turned a Poppy Playtime idea into a
   Valheim one and it stayed filed under Poppy Playtime). It keeps the old
-  title in Other titles and adds a line to the idea's notes with the levers,
-  the old title and the old game (`upgradeNote`, read back by `upgradeOf`).
+  title in Other titles, and keeps what it changed on its own swing row
+  (`levers`, `before_title`, `before_topic`: `upgradeChange`, read back by
+  `upgradeOf`), never in the idea's notes, which are the owner's own words.
   Once saved, the before and after stays on screen until they tap Next (the
   owner asked that the upgrade "actually show what the upgraded swing looks
   like"); after the other swings, a big tick, then the next swing slides in
@@ -436,6 +453,24 @@ free and the owner has said to use them whenever a score needs them.
   and a More menu. Put a new page in the section it belongs to; when it
   fits none of them, give it a section of its own. Never tuck it under
   whichever section is handy.
+- **Claude never writes in the owner's boxes.** Everything an AI helper or
+  Claude writes for an idea or a goal (the script starter, the title helper,
+  "Draft a plan", a kept suggestion's pitch and titles, the connector) is
+  kept in `yt_drafts` and shown as "Claude's draft" in its own tinted,
+  dashed block under the owner's box (`ClaudeDraft` and `DraftsProvider` in
+  `src/components/drafts.tsx`, helpers in `src/lib/drafts.ts`). Each line
+  is a button that adds it to the end of the owner's writing (into the open
+  box when they are typing), "Add all to mine" takes the lot, lines already
+  in theirs are ticked, and "Bin this draft" hides it. Claude's titles offer
+  "Use as my title" and "Add to my titles". A new draft opens by itself;
+  older ones fold under "Earlier drafts". The owner's words are never
+  replaced, and scores, steps and checks read only what they wrote (the
+  YouTube check falls back to Claude's hook and pitch while they have
+  written none). On the board, suggestions they kept show "Claude's idea"
+  and the "Whose ideas" dropdown splits mine from Claude's. The owner asked
+  to "separate everything that is generated by you, and then have a
+  category for stuff that's made by me". Score readings ("Lines to try",
+  "Things to try") are Claude's too and stay inside the score.
 - **Show what's next, fold the rest.** The owner has ADHD and said the app
   was "a bit much"; they asked it to "show me what's next". The first time
   Home opens each day it shows only the daily check-in (`src/pages/CheckIn.tsx`,

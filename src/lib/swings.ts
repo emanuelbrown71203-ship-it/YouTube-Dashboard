@@ -86,7 +86,17 @@ export function pickUpgrade<T extends Pick<Idea, "id" | "status"> & { picked_at?
   return null;
 }
 
-export interface SwingRow { id: string; day: string; kind: SwingKind; idea_id: string | null; levers: string[] }
+export interface SwingRow {
+  id: string;
+  day: string;
+  kind: SwingKind;
+  idea_id: string | null;
+  levers: string[];
+  /** Upgrade swings: the title before, when it changed. */
+  before_title?: string | null;
+  /** Upgrade swings: the game before, when the idea moved ("" = it had none). */
+  before_topic?: string | null;
+}
 
 /** The swings done on a day. */
 export const doneOn = (rows: SwingRow[], day: string) => new Set(rows.filter((r) => r.day === day).map((r) => r.kind));
@@ -132,21 +142,17 @@ export const timeLeft = (startedAt: number, minutes: number, now: number) =>
   Math.max(0, minutes * 60 - Math.floor((now - startedAt) / 1000));
 
 /**
- * The line an upgrade swing adds to the idea's notes: the levers, the old title when it changed and the old
- * game when it moved, so what the upgrade did can be shown again later.
+ * What an upgrade swing changed, kept on its own swing row rather than in the idea's notes (the notes are
+ * the owner's own writing): the old title when it changed, the old game when the idea moved.
  */
-export function upgradeNote(day: string, levers: string[], before: string, after: string, gameBefore?: string | null, gameAfter?: string | null): string {
-  const was = before.trim() && before.trim() !== after.trim() ? `. Was "${before.trim()}"` : "";
-  const moved = gameBefore?.trim() && gameAfter !== undefined && gameBefore.trim() !== (gameAfter ?? "").trim() ? `. Moved from ${gameBefore.trim()}` : "";
-  return `- Upgrade swing (${day}): ${levers.join("; ") || "a sharper title"}${was}${moved}`;
+export function upgradeChange(before: string, after: string, gameBefore?: string | null, gameAfter?: string | null): { before_title: string | null; before_topic: string | null } {
+  const was = before.trim() && before.trim() !== after.trim() ? before.trim() : null;
+  const moved = (gameBefore ?? "").trim() !== (gameAfter ?? "").trim() ? (gameBefore ?? "").trim() : null;
+  return { before_title: was, before_topic: moved };
 }
 
-/** What an upgrade swing on `day` did to an idea, read back from its line in the notes (the last one that day). */
-export function upgradeOf(idea: { title: string; notes: string | null }, day: string): { before: string | null; gameBefore: string | null; levers: string[] } | null {
-  const lines = (idea.notes ?? "").split("\n").filter((l) => l.startsWith(`- Upgrade swing (${day}): `));
-  const line = lines[lines.length - 1];
-  if (!line) return null;
-  const m = /^- Upgrade swing \([\d-]+\): (.*?)(?:\. Was "(.*?)")?(?:\. Moved from (.*))?$/.exec(line);
-  if (!m) return null;
-  return { before: m[2] ?? null, gameBefore: m[3] ?? null, levers: m[1] === "a sharper title" ? [] : m[1].split("; ") };
+/** What an upgrade swing did to its idea, read back from its row. */
+export function upgradeOf(row: SwingRow): { before: string | null; gameBefore: string | null; moved: boolean; levers: string[] } {
+  const moved = row.before_topic !== null && row.before_topic !== undefined;
+  return { before: row.before_title ?? null, gameBefore: moved ? row.before_topic || "no game" : null, moved, levers: row.levers };
 }

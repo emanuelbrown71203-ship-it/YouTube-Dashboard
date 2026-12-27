@@ -16,6 +16,7 @@ import { byNewest, orderSections } from "../lib/ideaOrder.ts";
 import { IdeaRefs, RefStrip, useIdeaRefs } from "./Thumbnails.tsx";
 import { addIdeaRef } from "../lib/api.ts";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { ClaudeDraft, draftsKey, DraftsProvider, keepPendingDrafts } from "../components/drafts.tsx";
 import { NotesBox } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Icon, Loading, Mult, Segmented, useToast } from "../components/ui.tsx";
 import { saveIdea, setIdeaTrashed } from "../lib/api.ts";
@@ -46,11 +47,16 @@ const remember = (key: string, value: string) => { try { localStorage.setItem(ke
 
 const blank = (format: "long" | "short"): IdeaDraft => ({ title: "", format, status: "idea", priority: 2, title_options: [], discovery: null });
 
+/** An idea Claude suggested that the owner kept, rather than one of their own. */
+export const byClaude = (idea: Pick<Idea, "source">) => idea.source === "suggested";
+
 export function Ideas() {
   const ideas = useIdeas();
   const queryClient = useQueryClient();
   const toast = useToast();
   const [filter, setFilter] = useState<"all" | "long" | "short">("all");
+  // Whose idea: the owner's own, or one Claude suggested that they kept.
+  const [who, setWho] = useState<"all" | "mine" | "claude">("all");
   const [quick, setQuick] = useState("");
   const [quickFormat, setQuickFormat] = useState<"long" | "short">("long");
   // The game the next quick idea is filed under. It stays on the last one used: ideas tend to come in runs.
@@ -147,7 +153,10 @@ export function Ideas() {
   }, [videos.data, ideas.data]);
   /** The section an idea sits under: the game it was filed under, else the one its wording points to. */
   const sectionOf = (idea: Idea) => idea.topic?.trim() || scores.get(idea.id)?.game || null;
-  const list = useMemo(() => (ideas.data ?? []).filter((i) => filter === "all" || i.format === filter), [ideas.data, filter]);
+  const list = useMemo(
+    () => (ideas.data ?? []).filter((i) => (filter === "all" || i.format === filter) && (who === "all" || (who === "claude") === byClaude(i))),
+    [ideas.data, filter, who],
+  );
   // Only the ideas the owner decided to make go on the production board.
   const inProduction = useMemo(() => list.filter((i) => making(i)), [list]);
 
@@ -204,6 +213,7 @@ export function Ideas() {
                       {idea.status !== "published" ? <ScoreChips scores={scores.get(idea.id)} templates={idea.template_check?.score ?? null} /> : null}
                       <div className="foot">
                         <FormatTag format={idea.format} />
+                        {byClaude(idea) ? <span className="tag claude-tag">Claude's idea</span> : null}
                         {withStage && picked ? <span className="tag" style={{ borderColor: "var(--note-line)", background: "var(--note-bg)", color: "var(--note-ink)" }}>Making it: {STATUSES.find((x) => x.key === idea.status)?.label}</span> : null}
                         {!withStage && sectionOf(idea) ? <span className="tag">{sectionOf(idea)}</span> : null}
                         {idea.discovery === "search" ? <span className="tag">For search</span> : null}
@@ -291,6 +301,11 @@ export function Ideas() {
             <option value="all">All formats</option>
             <option value="long">Long-form</option>
             <option value="short">Shorts</option>
+          </select>
+          <select className="select input" value={who} onChange={(e) => setWho(e.target.value as typeof who)} aria-label="Whose ideas">
+            <option value="all">Everyone's ideas</option>
+            <option value="mine">My ideas</option>
+            <option value="claude">Claude's ideas</option>
           </select>
           <select className="select input" value={order} onChange={(e) => setOrder(e.target.value as typeof order)} aria-label="Order ideas by">
             <option value="priority">Newest first</option>
@@ -415,6 +430,11 @@ export function IdeaEditor(props: {
       // References picked before the idea existed are kept now that it does.
       for (const ref of form.pending_refs ?? []) await addIdeaRef(idea.id, ref);
       if (form.pending_refs?.length) await queryClient.invalidateQueries({ queryKey: ["idea-refs"] });
+      // So are Claude's drafts written before it was saved.
+      if (form.pending_drafts?.length) {
+        await keepPendingDrafts(form.pending_drafts, { idea_id: idea.id });
+        await queryClient.invalidateQueries({ queryKey: draftsKey });
+      }
       await props.onChanged();
       toast("Idea saved.");
       props.onSaved?.(idea);
@@ -474,232 +494,239 @@ export function IdeaEditor(props: {
   const notesSummary = firstLine(form.notes) ?? (form.inspiration_url ? "Inspiration link" : "Notes and inspiration");
 
   return (
-    <Drawer
-      title={form.id ? "Edit idea" : "New idea"} onClose={close}
-      footer={(
-        <>
-          <div className="row-wrap">
-            {form.id ? <button type="button" className="btn btn-danger" onClick={() => void bin()}>Move to bin</button> : null}
-            {form.id && form.format === "long" ? (
-              <button
-                type="button" className="btn"
-                onClick={() => props.onOpen({ ...blank("short"), title: `${title} (Short)`, parent_id: form.id, discovery: "recommended" })}
-              >
-                Make a Short from this
-              </button>
-            ) : null}
-          </div>
-          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !title.trim()}>
-            {saving ? "Saving" : "Save idea"}
-          </button>
-        </>
-      )}
-    >
-      <label className="field">
-        <span>Title</span>
-        <input className="input" value={title} onChange={(e) => set("title", e.target.value)} maxLength={200} autoFocus={!form.id} />
-        <small>
-          {bare.length} characters
-          {lengthGoal ? (bare.length < lengthGoal.min || bare.length > lengthGoal.max ? `. Your title rules say ${lengthGoal.min} to ${lengthGoal.max}` : `, inside your ${lengthGoal.min} to ${lengthGoal.max}`) : ""}
-          {bare.length > 70 ? ". YouTube cuts titles off after about 60 to 70, so the end may not show" : ""}
-          {hashtags > 3 ? `. ${hashtags} hashtags: only three are shown` : ""}.
-        </small>
-        <TemplateHint kind="title" />
-      </label>
-
-      <div className="field">
-        <span>Game or topic</span>
-        {props.games.length ? (
-          <div className="row-wrap" style={{ gap: 6 }}>
-            {props.games.map((g) => (
-              <button key={g} type="button" className="chip" aria-pressed={form.topic === g} onClick={() => set("topic", form.topic === g ? null : g)}>{g}</button>
-            ))}
-          </div>
-        ) : null}
-        <input className="input" value={form.topic ?? ""} onChange={(e) => set("topic", e.target.value || null)} placeholder="Or type another game or topic" aria-label="Game or topic" maxLength={80} />
-        {!form.topic && guess ? (
-          <small>It reads like <button type="button" className="th-sort" style={{ textDecoration: "underline" }} onClick={() => set("topic", guess)}>{guess}</button>: tap to file it there.</small>
-        ) : null}
-      </div>
-
-      <div className="field-row">
-        <div className="field">
-          <span>Format</span>
-          <Segmented label="Format" value={form.format ?? "long"} onChange={(v) => set("format", v)} options={[{ value: "long", label: "Long-form" }, { value: "short", label: "Short" }]} />
-        </div>
-        <div className="field">
-          <span>Am I making it?</span>
-          <Segmented
-            label="Am I making it?" value={making(form) ? "yes" : "no"}
-            onChange={(v) => { setForm((f) => ({ ...f, picked_at: v === "yes" ? f.picked_at ?? new Date().toISOString() : null, status: v === "yes" ? f.status : "idea" })); setDirty(true); }}
-            options={[{ value: "no", label: "Just an idea" }, { value: "yes", label: "Making it" }]}
-          />
-        </div>
-      </div>
-      {making(form) ? (
-        <label className="field">
-          <span>Stage</span>
-          <select
-            className="select input" value={form.status ?? "idea"}
-            onChange={(e) => { setForm((f) => ({ ...f, status: e.target.value as IdeaStatus, picked_at: f.picked_at ?? new Date().toISOString() })); setDirty(true); }}
-          >
-            {STATUSES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-          </select>
-        </label>
-      ) : null}
-      {(() => {
-        if (!form.id || !making(form) || form.status === "published") return null;
-        const step = nextStep({
-          status: form.status ?? "idea", format: form.format ?? "long", hook: form.hook ?? null, concept: form.concept ?? null, outline: form.outline ?? null,
-          notes: form.notes ?? null, target_date: form.target_date ?? null, intro_check: form.intro_check ?? null, title_check: form.title_check ?? null,
-        }, counts.data?.get(form.id) ?? { cuts: 0, thumbs: 0 });
-        const to = nextStage(form.status ?? "idea");
-        return (
-          <div className="next-bar">
-            <span><span className="small muted">Next{step.fromList ? ", from your list" : ""}</span><br />{step.text}</span>
-            {step.advance && to ? (
-              <button type="button" className="btn btn-small" onClick={() => { setForm((f) => ({ ...f, status: to.key, picked_at: f.picked_at ?? new Date().toISOString() })); setDirty(true); }}>Move to {to.label}</button>
-            ) : step.place ? (
-              <button type="button" className="btn btn-primary btn-small" onClick={() => setSignal((x) => ({ place: step.place, n: x.n + 1 }))}>Go</button>
-            ) : null}
-          </div>
-        );
-      })()}
-
-      <Fold title="Scores" summary={scoreSummary}>
-        <ScorePanel draft={form} dirty={dirty} />
-        <TemplateScore
-          idea={form} dirty={dirty}
-          onChecked={(check, at) => { setForm((f) => ({ ...f, template_check: check, template_checked_at: at })); void props.onChanged(); }}
-        />
-      </Fold>
-
-      <Fold title="Script" summary={scriptSummary} open={!form.id || Boolean(form.hook || form.concept || form.outline) || props.start === "script" || props.start === "intro"} openSignal={sig("script")}>
-        <ScriptStarter form={form} onUse={(part, value) => set(part, value)} />
-        <label className="field">
-          <span>Hook</span>
-          <textarea className="textarea" style={{ minHeight: 140 }} {...text("hook")} placeholder="The first five seconds, line by line" />
-          <TemplateHint kind="intro" />
-        </label>
-        <IntroScore form={form} onScored={(check, at) => { setForm((f) => ({ ...f, intro_check: check, intro_checked_at: at })); void props.onChanged(); }} />
-        <div className="field">
-          <span>What happens</span>
-          <NotesBox label="What happens" value={form.concept ?? ""} onChange={(v) => set("concept", v || null)} placeholder="The challenge, the stakes, how it ends" />
-        </div>
-        <div className="field">
-          <span>Outline or script notes</span>
-          <NotesBox label="Outline or script notes" value={form.outline ?? ""} onChange={(v) => set("outline", v || null)} minHeight={140} placeholder="Beats, lines, shots to get. Use bullets, or checkboxes to tick off as you go" />
-        </div>
-        <ScriptScore form={form} onScored={(check) => { setForm((f) => ({ ...f, script_check: check })); void props.onChanged(); }} />
-      </Fold>
-
-      <EditorNotesFold ideaId={form.id} title={form.title} open={props.start === "editor"} openSignal={sig("editor")} />
-
-      <Fold title="Thumbnail" summary={thumbSummary} open={props.start === "thumbnail"} openSignal={sig("thumbnail")}>
-        {form.format !== "short" ? (
-          <label className="field">
-            <span>Thumbnail idea</span>
-            <input className="input" {...text("thumbnail_concept")} placeholder="What the picture shows, and the two or three words on it" />
-            <TemplateHint kind="thumbnail" />
-          </label>
-        ) : null}
-        {form.format !== "short" ? <MyThumbnails idea={form} /> : null}
-        <IdeaRefs idea={form} onPending={(refs) => set("pending_refs", refs)} />
-      </Fold>
-
-      <Fold title="Other titles" summary={options.filter((o) => o.trim()).length ? `${options.filter((o) => o.trim()).length} to try` : "Title helper"} open={props.start === "titles"} openSignal={sig("titles")}>
-        <TitleHelper
-          draft={form} game={game} kept={options}
-          onUse={(t) => { if (title.trim() && !options.includes(title) && options.length < 5) set("title_options", [...options, title]); set("title", t); }}
-          onKeep={(t) => set("title_options", [...options, t])}
-        />
-        <div className="field">
-          <span>Other titles to try</span>
-          {options.map((option, i) => (
-            <div className="row" key={i}>
-              <input className="input" value={option} aria-label={`Other title ${i + 1}`} autoFocus={addedTitle && i === options.length - 1} onChange={(e) => set("title_options", options.map((o, j) => (j === i ? e.target.value : o)))} />
-              <button type="button" className="btn btn-quiet btn-small" aria-label={`Remove other title ${i + 1}`} onClick={() => set("title_options", options.filter((_, j) => j !== i))}><Icon name="close" /></button>
+    <DraftsProvider ideaId={form.id} pending={form.pending_drafts} onPending={(rows) => set("pending_drafts", rows)}>
+      <Drawer
+        title={form.id ? "Edit idea" : "New idea"} onClose={close}
+        footer={(
+          <>
+            <div className="row-wrap">
+              {form.id ? <button type="button" className="btn btn-danger" onClick={() => void bin()}>Move to bin</button> : null}
+              {form.id && form.format === "long" ? (
+                <button
+                  type="button" className="btn"
+                  onClick={() => props.onOpen({ ...blank("short"), title: `${title} (Short)`, parent_id: form.id, discovery: "recommended" })}
+                >
+                  Make a Short from this
+                </button>
+              ) : null}
             </div>
-          ))}
-          {options.length < 5 ? <div><button type="button" className="btn btn-small" onClick={() => { set("title_options", [...options, ""]); setAddedTitle(true); }}><Icon name="plus" />Add a title</button></div> : null}
-        </div>
-        <TitleScore
-          form={form} kept={[title, ...options]}
-          onScored={(check) => { setForm((f) => ({ ...f, title_check: check })); void props.onChanged(); }}
-          onKeep={(t) => { if (options.length < 5) set("title_options", [...options.filter((o) => o.trim()), t]); }}
-        />
-      </Fold>
-
-      <Fold title="Plan" summary={planSummary} open={props.start === "plan"} openSignal={sig("plan")}>
-        <div className="field-row">
-          <label className="field">
-            <span>Aim to post by</span>
-            <input className="input" type="date" value={form.target_date ?? ""} onChange={(e) => set("target_date", e.target.value || null)} />
-          </label>
-          <label className="field">
-            <span>Priority</span>
-            <select className="select input" value={form.priority ?? 2} onChange={(e) => set("priority", Number(e.target.value))}>
-              <option value={1}>High</option>
-              <option value={2}>Normal</option>
-              <option value={3}>Low</option>
-            </select>
-          </label>
-        </div>
-        <div className="field">
-          <span>Made for</span>
-          <Segmented
-            label="Made for" value={form.discovery ?? "none"} onChange={(v) => set("discovery", v === "none" ? null : v)}
-            options={[{ value: "none", label: "Not decided" }, { value: "recommended", label: "The feed" }, { value: "search", label: "Search" }]}
-          />
-          <small>
-            {form.discovery === "search"
-              ? "People typing a phrase into YouTube. The title has to match what they type."
-              : form.discovery === "recommended"
-                ? "The home page, suggested videos and the Shorts feed. It lives or dies on the hook and the thumbnail."
-                : "Is this one meant to be recommended by YouTube, or found by people searching?"}
-          </small>
-        </div>
-        {form.discovery === "search" ? (
-          <label className="field">
-            <span>Search phrase to rank for</span>
-            <input className="input" {...text("target_keyword")} placeholder="elden ring challenge run" maxLength={80} />
-            <small>
-              {form.target_keyword
-                ? <a href={`#/research/keywords?q=${encodeURIComponent(form.target_keyword)}`} onClick={(e) => { if (dirty && !window.confirm("Leave without saving your changes?")) e.preventDefault(); }}>Check this phrase in Research</a>
-                : "Use the words someone would actually type."}
-            </small>
-          </label>
-        ) : null}
-        {form.status === "published" ? (
-          <label className="field">
-            <span>Which upload did it become?</span>
-            <select className="select input" style={{ width: "100%" }} value={form.video_id ?? ""} onChange={(e) => set("video_id", e.target.value || null)}>
-              <option value="">Not linked</option>
-              {(videos.data ?? []).slice(0, 60).map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
-            </select>
-            {form.video_id ? <small><a href={`#/videos?v=${form.video_id}`} onClick={(e) => { e.preventDefault(); if (!dirty || window.confirm("Leave without saving your changes?")) navigate(`/videos?v=${form.video_id}`); }}>See how it did</a></small> : null}
-          </label>
-        ) : null}
-      </Fold>
-
-      <Fold title="Notes" summary={notesSummary} open={Boolean(form.notes)}>
-        {inspiration ? (
-          <div className="notice plain" style={{ margin: 0 }}>
-            <Mult value={inspiration.outlier_score} />
-            <span className="grow small">
-              Inspired by "{inspiration.title}" from {inspiration.channel_title}, {compact(inspiration.views)} views.
-            </span>
-          </div>
-        ) : null}
-        <div className="field">
-          <span>Notes</span>
-          <NotesBox label="Notes" value={form.notes ?? ""} onChange={(v) => set("notes", v || null)} />
-        </div>
+            <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !title.trim()}>
+              {saving ? "Saving" : "Save idea"}
+            </button>
+          </>
+        )}
+      >
         <label className="field">
-          <span>Inspiration link</span>
-          <input className="input" type="url" {...text("inspiration_url")} placeholder="https://www.youtube.com/watch?v=" />
+          <span>Title</span>
+          <input className="input" value={title} onChange={(e) => set("title", e.target.value)} maxLength={200} autoFocus={!form.id} />
+          <small>
+            {bare.length} characters
+            {lengthGoal ? (bare.length < lengthGoal.min || bare.length > lengthGoal.max ? `. Your title rules say ${lengthGoal.min} to ${lengthGoal.max}` : `, inside your ${lengthGoal.min} to ${lengthGoal.max}`) : ""}
+            {bare.length > 70 ? ". YouTube cuts titles off after about 60 to 70, so the end may not show" : ""}
+            {hashtags > 3 ? `. ${hashtags} hashtags: only three are shown` : ""}.
+          </small>
+          <TemplateHint kind="title" />
         </label>
-      </Fold>
-    </Drawer>
+
+        <div className="field">
+          <span>Game or topic</span>
+          {props.games.length ? (
+            <div className="row-wrap" style={{ gap: 6 }}>
+              {props.games.map((g) => (
+                <button key={g} type="button" className="chip" aria-pressed={form.topic === g} onClick={() => set("topic", form.topic === g ? null : g)}>{g}</button>
+              ))}
+            </div>
+          ) : null}
+          <input className="input" value={form.topic ?? ""} onChange={(e) => set("topic", e.target.value || null)} placeholder="Or type another game or topic" aria-label="Game or topic" maxLength={80} />
+          {!form.topic && guess ? (
+            <small>It reads like <button type="button" className="th-sort" style={{ textDecoration: "underline" }} onClick={() => set("topic", guess)}>{guess}</button>: tap to file it there.</small>
+          ) : null}
+        </div>
+
+        <div className="field-row">
+          <div className="field">
+            <span>Format</span>
+            <Segmented label="Format" value={form.format ?? "long"} onChange={(v) => set("format", v)} options={[{ value: "long", label: "Long-form" }, { value: "short", label: "Short" }]} />
+          </div>
+          <div className="field">
+            <span>Am I making it?</span>
+            <Segmented
+              label="Am I making it?" value={making(form) ? "yes" : "no"}
+              onChange={(v) => { setForm((f) => ({ ...f, picked_at: v === "yes" ? f.picked_at ?? new Date().toISOString() : null, status: v === "yes" ? f.status : "idea" })); setDirty(true); }}
+              options={[{ value: "no", label: "Just an idea" }, { value: "yes", label: "Making it" }]}
+            />
+          </div>
+        </div>
+        {making(form) ? (
+          <label className="field">
+            <span>Stage</span>
+            <select
+              className="select input" value={form.status ?? "idea"}
+              onChange={(e) => { setForm((f) => ({ ...f, status: e.target.value as IdeaStatus, picked_at: f.picked_at ?? new Date().toISOString() })); setDirty(true); }}
+            >
+              {STATUSES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {(() => {
+          if (!form.id || !making(form) || form.status === "published") return null;
+          const step = nextStep({
+            status: form.status ?? "idea", format: form.format ?? "long", hook: form.hook ?? null, concept: form.concept ?? null, outline: form.outline ?? null,
+            notes: form.notes ?? null, target_date: form.target_date ?? null, intro_check: form.intro_check ?? null, title_check: form.title_check ?? null,
+          }, counts.data?.get(form.id) ?? { cuts: 0, thumbs: 0 });
+          const to = nextStage(form.status ?? "idea");
+          return (
+            <div className="next-bar">
+              <span><span className="small muted">Next{step.fromList ? ", from your list" : ""}</span><br />{step.text}</span>
+              {step.advance && to ? (
+                <button type="button" className="btn btn-small" onClick={() => { setForm((f) => ({ ...f, status: to.key, picked_at: f.picked_at ?? new Date().toISOString() })); setDirty(true); }}>Move to {to.label}</button>
+              ) : step.place ? (
+                <button type="button" className="btn btn-primary btn-small" onClick={() => setSignal((x) => ({ place: step.place, n: x.n + 1 }))}>Go</button>
+              ) : null}
+            </div>
+          );
+        })()}
+
+        <Fold title="Scores" summary={scoreSummary}>
+          <ScorePanel draft={form} dirty={dirty} />
+          <TemplateScore
+            idea={form} dirty={dirty}
+            onChecked={(check, at) => { setForm((f) => ({ ...f, template_check: check, template_checked_at: at })); void props.onChanged(); }}
+          />
+        </Fold>
+
+        <Fold title="Script" summary={scriptSummary} open={!form.id || Boolean(form.hook || form.concept || form.outline) || props.start === "script" || props.start === "intro"} openSignal={sig("script")}>
+          <ScriptStarter form={form} where="editor" />
+          <label className="field">
+            <span>Hook</span>
+            <textarea className="textarea" style={{ minHeight: 140 }} {...text("hook")} placeholder="The first five seconds, line by line" />
+            <TemplateHint kind="intro" />
+          </label>
+          <ClaudeDraft part="hook" mine={form.hook} onAdd={(v) => set("hook", v)} />
+          <IntroScore form={form} onScored={(check, at) => { setForm((f) => ({ ...f, intro_check: check, intro_checked_at: at })); void props.onChanged(); }} />
+          <div className="field">
+            <span>What happens</span>
+            <NotesBox label="What happens" value={form.concept ?? ""} onChange={(v) => set("concept", v || null)} placeholder="The challenge, the stakes, how it ends" />
+          </div>
+          <ClaudeDraft part="concept" mine={form.concept} onAdd={(v) => set("concept", v)} />
+          <div className="field">
+            <span>Outline or script notes</span>
+            <NotesBox label="Outline or script notes" value={form.outline ?? ""} onChange={(v) => set("outline", v || null)} minHeight={140} placeholder="Beats, lines, shots to get. Use bullets, or checkboxes to tick off as you go" />
+          </div>
+          <ClaudeDraft part="outline" mine={form.outline} onAdd={(v) => set("outline", v)} />
+          <ScriptScore form={form} onScored={(check) => { setForm((f) => ({ ...f, script_check: check })); void props.onChanged(); }} />
+        </Fold>
+
+        <EditorNotesFold ideaId={form.id} title={form.title} open={props.start === "editor"} openSignal={sig("editor")} />
+
+        <Fold title="Thumbnail" summary={thumbSummary} open={props.start === "thumbnail"} openSignal={sig("thumbnail")}>
+          {form.format !== "short" ? (
+            <label className="field">
+              <span>Thumbnail idea</span>
+              <input className="input" {...text("thumbnail_concept")} placeholder="What the picture shows, and the two or three words on it" />
+              <TemplateHint kind="thumbnail" />
+            </label>
+          ) : null}
+          {form.format !== "short" ? <ClaudeDraft part="thumbnail" mine={form.thumbnail_concept} onAdd={(v) => set("thumbnail_concept", v.replace(/\n+/g, " "))} /> : null}
+          {form.format !== "short" ? <MyThumbnails idea={form} /> : null}
+          <IdeaRefs idea={form} onPending={(refs) => set("pending_refs", refs)} />
+        </Fold>
+
+        <Fold title="Other titles" summary={options.filter((o) => o.trim()).length ? `${options.filter((o) => o.trim()).length} to try` : "Title helper"} open={props.start === "titles"} openSignal={sig("titles")}>
+          <TitleHelper
+            draft={form} game={game} kept={options}
+            onUse={(t) => { if (title.trim() && !options.includes(title) && options.length < 5) set("title_options", [...options, title]); set("title", t); }}
+            onKeep={(t) => set("title_options", [...options, t])}
+          />
+          <div className="field">
+            <span>Other titles to try</span>
+            {options.map((option, i) => (
+              <div className="row" key={i}>
+                <input className="input" value={option} aria-label={`Other title ${i + 1}`} autoFocus={addedTitle && i === options.length - 1} onChange={(e) => set("title_options", options.map((o, j) => (j === i ? e.target.value : o)))} />
+                <button type="button" className="btn btn-quiet btn-small" aria-label={`Remove other title ${i + 1}`} onClick={() => set("title_options", options.filter((_, j) => j !== i))}><Icon name="close" /></button>
+              </div>
+            ))}
+            {options.length < 5 ? <div><button type="button" className="btn btn-small" onClick={() => { set("title_options", [...options, ""]); setAddedTitle(true); }}><Icon name="plus" />Add a title</button></div> : null}
+          </div>
+          <TitleScore
+            form={form} kept={[title, ...options]}
+            onScored={(check) => { setForm((f) => ({ ...f, title_check: check })); void props.onChanged(); }}
+            onKeep={(t) => { if (options.length < 5) set("title_options", [...options.filter((o) => o.trim()), t]); }}
+          />
+        </Fold>
+
+        <Fold title="Plan" summary={planSummary} open={props.start === "plan"} openSignal={sig("plan")}>
+          <div className="field-row">
+            <label className="field">
+              <span>Aim to post by</span>
+              <input className="input" type="date" value={form.target_date ?? ""} onChange={(e) => set("target_date", e.target.value || null)} />
+            </label>
+            <label className="field">
+              <span>Priority</span>
+              <select className="select input" value={form.priority ?? 2} onChange={(e) => set("priority", Number(e.target.value))}>
+                <option value={1}>High</option>
+                <option value={2}>Normal</option>
+                <option value={3}>Low</option>
+              </select>
+            </label>
+          </div>
+          <div className="field">
+            <span>Made for</span>
+            <Segmented
+              label="Made for" value={form.discovery ?? "none"} onChange={(v) => set("discovery", v === "none" ? null : v)}
+              options={[{ value: "none", label: "Not decided" }, { value: "recommended", label: "The feed" }, { value: "search", label: "Search" }]}
+            />
+            <small>
+              {form.discovery === "search"
+                ? "People typing a phrase into YouTube. The title has to match what they type."
+                : form.discovery === "recommended"
+                  ? "The home page, suggested videos and the Shorts feed. It lives or dies on the hook and the thumbnail."
+                  : "Is this one meant to be recommended by YouTube, or found by people searching?"}
+            </small>
+          </div>
+          {form.discovery === "search" ? (
+            <label className="field">
+              <span>Search phrase to rank for</span>
+              <input className="input" {...text("target_keyword")} placeholder="elden ring challenge run" maxLength={80} />
+              <small>
+                {form.target_keyword
+                  ? <a href={`#/research/keywords?q=${encodeURIComponent(form.target_keyword)}`} onClick={(e) => { if (dirty && !window.confirm("Leave without saving your changes?")) e.preventDefault(); }}>Check this phrase in Research</a>
+                  : "Use the words someone would actually type."}
+              </small>
+            </label>
+          ) : null}
+          {form.status === "published" ? (
+            <label className="field">
+              <span>Which upload did it become?</span>
+              <select className="select input" style={{ width: "100%" }} value={form.video_id ?? ""} onChange={(e) => set("video_id", e.target.value || null)}>
+                <option value="">Not linked</option>
+                {(videos.data ?? []).slice(0, 60).map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
+              </select>
+              {form.video_id ? <small><a href={`#/videos?v=${form.video_id}`} onClick={(e) => { e.preventDefault(); if (!dirty || window.confirm("Leave without saving your changes?")) navigate(`/videos?v=${form.video_id}`); }}>See how it did</a></small> : null}
+            </label>
+          ) : null}
+        </Fold>
+
+        <Fold title="Notes" summary={notesSummary} open={Boolean(form.notes)}>
+          {inspiration ? (
+            <div className="notice plain" style={{ margin: 0 }}>
+              <Mult value={inspiration.outlier_score} />
+              <span className="grow small">
+                Inspired by "{inspiration.title}" from {inspiration.channel_title}, {compact(inspiration.views)} views.
+              </span>
+            </div>
+          ) : null}
+          <div className="field">
+            <span>Notes</span>
+            <NotesBox label="Notes" value={form.notes ?? ""} onChange={(v) => set("notes", v || null)} />
+          </div>
+          <ClaudeDraft part="notes" mine={form.notes} onAdd={(v) => set("notes", v)} />
+          <label className="field">
+            <span>Inspiration link</span>
+            <input className="input" type="url" {...text("inspiration_url")} placeholder="https://www.youtube.com/watch?v=" />
+          </label>
+        </Fold>
+      </Drawer>
+    </DraftsProvider>
   );
 }

@@ -182,8 +182,8 @@ function SuggestionCard({ idea, scores, onDone }: { idea: Idea; scores: IdeaScor
   const keep = async () => {
     setBusy("keep");
     try {
-      await keepSuggestion(idea.id, title === idea.title ? undefined : { title, title_options: others });
-      toast(`Kept. It is on your board under ${idea.topic ?? "its game"}.`);
+      await keepSuggestion(idea, title);
+      toast(`Kept under ${idea.topic ?? "its game"}. Claude's pitch and other titles wait under your boxes, apart from your own writing.`);
       await onDone();
     } catch (err) {
       toast(message(err), { error: true });

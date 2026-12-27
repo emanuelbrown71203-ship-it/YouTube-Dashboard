@@ -2,9 +2,11 @@
 
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useDraftScope } from "../components/drafts.tsx";
 import { EmotionTags, useToast } from "../components/ui.tsx";
-import { coverGame, getCoveredGames, getFoundVideos, getIdeaChecks, startIdeaChecks, suggestTitles, type TitleIdea } from "../lib/api.ts";
-import { whole } from "../lib/format.ts";
+import { coverGame, getCoveredGames, getFoundVideos, getIdeaChecks, startIdeaChecks, suggestTitles } from "../lib/api.ts";
+import { MAKER, ofPart, type TitleItem, titleItems } from "../lib/drafts.ts";
+import { ago, whole } from "../lib/format.ts";
 import { goalProgress, useGoals } from "../lib/growth.ts";
 import { useChannel, useDaily, useIdeas, useVideos } from "../lib/hooks.ts";
 import { type IdeaScores, type Market, type Score, scoreIdea, scoreWord } from "../lib/ideaScore.ts";
@@ -253,45 +255,73 @@ export function ScorePanel({ draft, dirty = false }: { draft: IdeaDraft; dirty?:
   );
 }
 
-/** Asks the AI for titles in the owner's own style and lets them keep the ones they like. */
-export function TitleHelper(props: { draft: IdeaDraft; game: string | null; onUse: (title: string) => void; onKeep: (title: string) => void; kept: string[] }) {
+/**
+ * Asks the AI for titles in the owner's own style. They are kept as Claude's titles, apart from the owner's
+ * own: "Use as my title" or "Add to my titles" takes one across, and nothing is added by itself.
+ */
+export function TitleHelper(props: { draft: IdeaDraft; game: string | null; onUse: (title: string) => void; onKeep: (title: string) => void; kept: string[]; full?: boolean }) {
   const toast = useToast();
+  const scope = useDraftScope();
   const [busy, setBusy] = useState(false);
-  const [ideas, setIdeas] = useState<TitleIdea[] | null>(null);
+  const drafts = ofPart(scope?.drafts ?? [], "titles");
   const ask = async () => {
+    if (!scope) return;
     setBusy(true);
     try {
       const out = await suggestTitles({ title: props.draft.title ?? "", concept: [props.draft.hook, props.draft.concept].filter(Boolean).join(" "), format: props.draft.format ?? "long", game: props.game });
-      setIdeas(out.titles);
+      const items = out.titles.filter((t) => t.title.trim());
+      await scope.keep([{ part: "titles", body: items.map((t) => t.title.trim()).join("\n"), made_by: "title helper", meta: { items } }]);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not get titles. Try again.", { error: true });
     }
     setBusy(false);
   };
+  const isMine = (t: string) => props.draft.title?.trim() === t.trim() || props.kept.some((k) => k.trim() === t.trim());
+  const list = (items: TitleItem[]) => (
+    <div className="stack" style={{ gap: 8 }}>
+      {items.map((t) => (
+        <div key={t.title} className="title-idea claude-title">
+          <div style={{ fontWeight: 600, lineHeight: 1.3 }}>{t.title}</div>
+          {t.emotions?.length ? <EmotionTags emotions={t.emotions} /> : null}
+          {t.why ? <div className="small soft">{t.why}</div> : null}
+          {isMine(t.title) ? <div className="small muted" style={{ marginTop: 6 }}>✓ In yours</div> : (
+            <div className="row-wrap" style={{ gap: 6, marginTop: 6 }}>
+              <button type="button" className="btn btn-small" onClick={() => props.onUse(t.title)}>Use as my title</button>
+              <button type="button" className="btn btn-quiet btn-small" disabled={props.kept.length >= 5} onClick={() => props.onKeep(t.title)}>Add to my titles</button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+  const newest = drafts[0];
   return (
     <div className="field">
-      <span>Title helper</span>
+      <span>Claude's titles</span>
       <div>
-        <button type="button" className="btn btn-small" disabled={busy || !((props.draft.title ?? "").trim() || (props.draft.concept ?? "").trim())} onClick={() => void ask()}>
-          {busy ? "Writing titles" : ideas ? "Write six more" : "Suggest titles in my style"}
+        <button type="button" className="btn btn-small" disabled={busy || !scope || !((props.draft.title ?? "").trim() || (props.draft.concept ?? "").trim())} onClick={() => void ask()}>
+          {busy ? "Writing titles" : newest ? "Write six more" : "Suggest titles in my style"}
         </button>
       </div>
-      <small>The AI reads your title rules and notes, your titles that beat your usual video and the ones that fell flat, then writes new ones for this idea, each with the emotions it sparks. It uses your Claude key.</small>
-      {ideas ? (
-        <div className="stack" style={{ gap: 8, marginTop: 4 }}>
-          {ideas.map((t) => (
-            <div key={t.title} className="title-idea">
-              <div style={{ fontWeight: 600, lineHeight: 1.3 }}>{t.title}</div>
-              <EmotionTags emotions={t.emotions} />
-              <div className="small soft">{t.why}</div>
-              <div className="row" style={{ gap: 6, marginTop: 6 }}>
-                <button type="button" className="btn btn-small" onClick={() => props.onUse(t.title)}>Use as the title</button>
-                <button type="button" className="btn btn-quiet btn-small" disabled={props.kept.includes(t.title) || props.kept.length >= 5} onClick={() => props.onKeep(t.title)}>
-                  {props.kept.includes(t.title) ? "Kept" : "Keep as an option"}
-                </button>
-              </div>
-            </div>
-          ))}
+      <small>Claude reads your title rules and notes, your titles that beat your usual video and the ones that fell flat, then writes new ones for this idea, each with the emotions it sparks. They stay here, apart from yours, until you take one. It uses your Claude key.</small>
+      {newest ? (
+        <div className="claude-draft open" role="group" aria-label="Claude's titles">
+          <p className="claude-draft-help">From {MAKER[newest.made_by]}, {ago(newest.created_at)}.</p>
+          {list(titleItems(newest))}
+          <div className="claude-draft-foot">
+            <button type="button" className="btn btn-quiet btn-small" onClick={() => void scope?.trash(newest)}>Bin these titles</button>
+          </div>
+          {drafts.length > 1 ? (
+            <details className="claude-earlier">
+              <summary>Earlier titles from Claude ({drafts.slice(1).reduce((n, d) => n + titleItems(d).length, 0)})</summary>
+              {drafts.slice(1).map((d) => (
+                <div key={d.id} className="claude-earlier-one">
+                  <p className="claude-draft-help">From {MAKER[d.made_by]}, {ago(d.created_at)}</p>
+                  {list(titleItems(d))}
+                </div>
+              ))}
+            </details>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -93,14 +93,19 @@ export async function getGoals(): Promise<Goal[]> {
   return (data ?? []) as unknown as Goal[];
 }
 
-export async function saveGoal(draft: GoalDraft): Promise<void> {
+/** Saves a goal and gives back its id (a new goal's, once it has one). */
+export async function saveGoal(draft: GoalDraft): Promise<string> {
   const { id, created_at: _created, ...fields } = draft;
   if (!fields.title.trim()) throw new ApiError("Give the goal a name first.", "bad_request");
   const clean = { ...fields, title: fields.title.trim() };
-  const { error } = id
-    ? await supabase.from("yt_goals").update(clean).eq("id", id)
-    : await supabase.from("yt_goals").insert(clean);
+  if (id) {
+    const { error } = await supabase.from("yt_goals").update(clean).eq("id", id);
+    fail(error);
+    return id;
+  }
+  const { data, error } = await supabase.from("yt_goals").insert(clean).select("id");
   fail(error);
+  return String(data?.[0]?.id ?? "");
 }
 
 export async function patchGoal(id: string, fields: { done_at?: string | null; trashed_at?: string | null; notes?: string | null; plan?: string | null }): Promise<void> {
