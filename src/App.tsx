@@ -7,6 +7,8 @@ import { keys, useChannel, useSyncRuns } from "./lib/hooks.ts";
 import { navigate, useRoute } from "./lib/router.ts";
 import { Comments, Games, Goals, Recap, ShortsToLong, Tabs, Tests } from "./pages/Growth.tsx";
 import { CHANNEL_TABS, DOCK, MAKE_TABS, NAV, PLAYBOOK_TABS, redirectFor } from "./lib/sections.ts";
+import { Creators } from "./pages/Creators.tsx";
+import { Creator } from "./pages/Creator.tsx";
 import { Ideas } from "./pages/Ideas.tsx";
 import { Notes } from "./pages/Notes.tsx";
 import { Scripts } from "./pages/Scripts.tsx";
@@ -200,6 +202,8 @@ function Shell(props: { google: GoogleResult | null; clearGoogle: () => void; on
             </>
           )
           : section === "ideas" && sub === "board" ? <Ideas />
+          : section === "creators" && (sub === "" || sub === "games") ? <Creators tab={sub} />
+          : section === "creators" ? <Creator id={sub} />
           : section === "goals" ? <><div className="page-head"><h1>Goals</h1></div><Goals /></>
           : section === "comments" ? <><div className="page-head"><h1>Comments</h1></div><Comments /></>
           : section === "playbook" && (sub === "" || sub === "lines" || sub === "scripts") ? (

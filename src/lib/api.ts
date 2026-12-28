@@ -7,7 +7,7 @@ import type { Draft, DraftPart, IntroItem, NewDraft } from "./drafts.ts";
 import type { Emotion } from "./emotions.ts";
 import { FUNCTION_URL, supabase, SUPABASE_KEY } from "./supabase.ts";
 import type {
-  Channel, Connection, DailyRow, FormatDailyRow, Idea, IdeaDraft, KeywordResponse, KeywordRow, MyFormat,
+  Channel, Connection, CreatorVideo, DailyRow, FormatDailyRow, Idea, IdeaDraft, KeywordResponse, KeywordRow, MyFormat,
   OutlierResponse, OutlierSearch, OwnerRow, Quota, RefInput, Report, ResearchChannel, ResearchRun, SavedVideo, SyncRun, Video,
 } from "./types.ts";
 
@@ -287,8 +287,9 @@ export const checkKeyword = (keyword: string) => callApi<KeywordResponse>("/rese
 export const lookupChannel = (input: string) =>
   callApi<{ channels: (Pick<ResearchChannel, "id" | "title" | "handle" | "thumbnail_url" | "subscribers" | "subscribers_hidden" | "videos" | "watched">)[]; quota: Quota }>(
     "/research", { action: "channel_lookup", input });
-export const watchChannel = (channel_id: string) =>
-  callApi<{ channel: ResearchChannel; quota: Quota }>("/research", { action: "channel_watch", channel_id });
+/** Follow a creator: game = the game they are followed for, null = a variety creator. */
+export const watchChannel = (channel_id: string, game: string | null = null) =>
+  callApi<{ channel: ResearchChannel; quota: Quota }>("/research", { action: "channel_watch", channel_id, game });
 export const refreshChannel = (channel_id: string) =>
   callApi<{ channel: ResearchChannel; quota: Quota }>("/research", { action: "channel_refresh", channel_id });
 
@@ -664,10 +665,30 @@ export async function saveKeyword(keyword: string, saved: boolean): Promise<void
 
 export async function getWatchedChannels(): Promise<ResearchChannel[]> {
   const { data, error } = await supabase.from("yt_research_channels")
-    .select("id, title, handle, thumbnail_url, subscribers, subscribers_hidden, views, videos, watched, typical_long, typical_short, uploads_30d_long, uploads_30d_short, recent_long, recent_short, baseline_long_at, baseline_short_at")
+    .select("id, title, handle, thumbnail_url, subscribers, subscribers_hidden, views, videos, watched, typical_long, typical_short, uploads_30d_long, uploads_30d_short, recent_long, recent_short, baseline_long_at, baseline_short_at, creator_game")
     .eq("watched", true).order("subscribers", { ascending: false, nullsFirst: false });
   fail(error);
   return (data ?? []) as unknown as ResearchChannel[];
+}
+
+/** Move a creator between Variety (null) and one game. */
+export async function setCreatorGame(id: string, game: string | null): Promise<void> {
+  const { error } = await supabase.rpc("yt_creator_group", { p_channel_id: id, p_game: game ?? "" });
+  fail(error);
+}
+
+/** The AI's reading of the creators' shown videos: which game, and the idea in a few words. */
+export async function getCreatorVideos(): Promise<CreatorVideo[]> {
+  const { data, error } = await supabase.from("yt_creator_videos").select("id, channel_id, game, idea");
+  fail(error);
+  return (data ?? []) as CreatorVideo[];
+}
+
+/** A followed creator's subscribers, one snapshot per day it was refreshed. */
+export async function getChannelDaily(id: string): Promise<{ date: string; subscribers: number | null }[]> {
+  const { data, error } = await supabase.from("yt_research_channel_daily").select("date, subscribers").eq("channel_id", id).order("date");
+  fail(error);
+  return (data ?? []) as { date: string; subscribers: number | null }[];
 }
 
 export async function stopWatchingChannel(id: string): Promise<void> {

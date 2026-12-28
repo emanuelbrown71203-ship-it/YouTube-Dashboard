@@ -2,7 +2,6 @@ import { Meter } from "../components/ui.tsx";
 import { whole } from "../lib/format.ts";
 import { useConnection, useQuota } from "../lib/hooks.ts";
 import { useRoute } from "../lib/router.ts";
-import { ResearchChannels } from "./ResearchChannels.tsx";
 import { ResearchKeywords } from "./ResearchKeywords.tsx";
 import { ResearchOutliers } from "./ResearchOutliers.tsx";
 import { Thumbnails } from "./Thumbnails.tsx";
@@ -13,7 +12,6 @@ const TABS = [
   { key: "outliers", label: "Outliers", about: "Videos that beat their own channel's usual by a wide margin. They show what YouTube is recommending in your niche right now." },
   { key: "thumbnails", label: "Thumbnails", about: "Thumbnails that are working right now. Open one to keep it with an idea." },
   { key: "keywords", label: "Search phrases", about: "What people type into YouTube search, and how hard each phrase is to rank for at your size." },
-  { key: "channels", label: "Channels", about: "Channels you want to keep an eye on, measured the same way as your own." },
 ];
 
 export function Research() {
@@ -58,8 +56,7 @@ export function Research() {
 
       {tab.key === "outliers" ? <ResearchOutliers connected={connected} initial={route.query.get("q") ?? ""} initialFormat={route.query.get("format") === "short" ? "short" : "long"} />
         : tab.key === "thumbnails" ? <Thumbnails connected={connected} />
-        : tab.key === "keywords" ? <ResearchKeywords connected={connected} initial={route.query.get("q") ?? ""} />
-        : <ResearchChannels connected={connected} />}
+        : <ResearchKeywords connected={connected} initial={route.query.get("q") ?? ""} />}
     </>
   );
 }

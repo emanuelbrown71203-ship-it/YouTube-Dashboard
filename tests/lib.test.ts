@@ -10,7 +10,7 @@ import { centreOn, clampCrop, defaultCrop, fitWithin, pictureFiles, resizeCrop, 
 import { auditAll, dominantTagWord } from "../src/lib/seo.ts";
 import { bucket, change, fillDays, headline, libraryComplete, myTopics, splitPeriod, timeline, titleStats, totals } from "../src/lib/stats.ts";
 import type { DailyRow, FormatDailyRow, Idea, ResearchChannel, Video } from "../src/lib/types.ts";
-import { CHANNEL_TABS, DOCK, MAKE_TABS, NAV, redirectFor } from "../src/lib/sections.ts";
+import { CHANNEL_TABS, CREATORS_TABS, DOCK, MAKE_TABS, NAV, redirectFor } from "../src/lib/sections.ts";
 
 const NOW = new Date("2026-11-16T12:00:00Z");
 const row = (date: string, views: number, extra: Partial<DailyRow> = {}): DailyRow => ({
@@ -1141,8 +1141,14 @@ describe("Sections: old addresses land in the right place", () => {
     expect(redirectFor("ideas", "editor", q(""))).toBeNull();
     expect(redirectFor("", "", q(""))).toBeNull();
   });
-  it("puts Today, Make and Channel in the phone bar and the rest under More", () => {
-    expect(NAV.slice(0, DOCK).map((n) => n.label)).toEqual(["Today", "Make", "Channel"]);
+  it("sends Research's channels to Creators", () => {
+    expect(redirectFor("research", "channels", q(""))).toBe("/creators");
+    expect(redirectFor("research", "outliers", q(""))).toBeNull();
+    expect(redirectFor("creators", "games", q(""))).toBeNull();
+    expect(CREATORS_TABS.map((t) => t.label)).toEqual(["Variety", "By game"]);
+  });
+  it("puts Today, Make, Channel and Creators in the phone bar and the rest under More", () => {
+    expect(NAV.slice(0, DOCK).map((n) => n.label)).toEqual(["Today", "Make", "Channel", "Creators"]);
     expect(NAV.slice(DOCK).map((n) => n.label)).toEqual(["Research", "Playbook", "Goals", "Comments", "Settings"]);
     expect(MAKE_TABS.map((t) => t.label)).toEqual(["Notebook", "Board", "Swings"]);
     expect(CHANNEL_TABS.map((t) => t.label)).toEqual(["Videos", "Charts", "Recap", "By game"]);
