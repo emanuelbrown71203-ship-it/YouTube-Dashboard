@@ -29,3 +29,11 @@ export function splitByBatch(ideas: Idea[]): { fresh: Idea[]; earlier: Idea[] } 
     earlier: ideas.filter((i) => !isFresh(i)).sort((a, b) => suggestedAt(b) - suggestedAt(a)),
   };
 }
+
+/** The Board's one line about Claude's suggestions: how many are new, and how many earlier ones still wait. */
+export function claudeLine(waiting: Idea[]): string | null {
+  if (!waiting.length) return null;
+  const { fresh, earlier } = splitByBatch(waiting);
+  const head = `${fresh.length} new ${fresh.length === 1 ? "idea" : "ideas"}`;
+  return earlier.length ? `${head}, ${earlier.length} earlier` : head;
+}

@@ -1,5 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Tabs } from "./Growth.tsx";
+import { Planner, Tabs } from "./Growth.tsx";
+import { useSuggestions } from "./Suggested.tsx";
+import { claudeLine } from "../lib/suggestions.ts";
 import { MAKE_TABS } from "../lib/sections.ts";
 import { ScoreChips, ScorePanel, TitleHelper, useAutoResearch, useCovered, useDraftScores, useFound, useIdeaChecking, useIdeaScores } from "./Pulse.tsx";
 import { IntroMaker } from "./IntroMaker.tsx";
@@ -27,6 +29,9 @@ import { compact, day } from "../lib/format.ts";
 import { keys, useIdeas, useSavedVideos, useVideos } from "../lib/hooks.ts";
 import { navigate, useRoute } from "../lib/router.ts";
 import type { Idea, IdeaDraft, IdeaStatus } from "../lib/types.ts";
+
+type BoardView = "game" | "stage" | "date";
+const asView = (v: string | null): BoardView | null => (v === "game" || v === "stage" || v === "date" ? v : null);
 
 // The production board. An idea only gets here once the owner picks it ("Make this one"); until then it
 // lives under its game. "To make" is a picked idea that has not been started.
@@ -137,7 +142,16 @@ export function Ideas() {
   const research = useAutoResearch(needs);
   // Each idea is also searched for by itself; the server does that a few at a time once it is asked.
   const checking = useIdeaChecking(ideas.data ?? []);
-  const [view, setView] = useState<"stage" | "game">(() => (remembered("yt-ideas-view") === "stage" ? "stage" : "game"));
+  // By game, by stage, or by date (the upload planner). An old Planner link asks for the date view.
+  const [view, setView] = useState<BoardView>(() => asView(remembered("yt-ideas-view")) ?? "game");
+  const askedView = asView(route.query.get("view"));
+  useEffect(() => {
+    if (!askedView) return;
+    setView(askedView);
+    navigate("/ideas/board", true);
+  }, [askedView]);
+  const suggestions = useSuggestions();
+  const fromClaude = claudeLine(suggestions.data ?? []);
   const videos = useVideos();
   // The games offered when filing an idea: the ones the owner is working with now, not every game the
   // channel ever covered. That is the games open ideas already sit under, then the games uploaded in
@@ -260,6 +274,12 @@ export function Ideas() {
     <>
       <div className="page-head"><h1>Make</h1></div>
       <Tabs label="Make" base="/ideas" current="board" tabs={MAKE_TABS} />
+      {fromClaude ? (
+        <a className="swings-line claude-line" href="#/ideas/suggested">
+          <span><strong>New from Claude</strong> <span className="muted">· {fromClaude}</span></span>
+          <span className="btn btn-small">See them</span>
+        </a>
+      ) : null}
       <MakingNow where="ideas" />
       <form className="quick-idea" onSubmit={add}>
         <div className="row" style={{ gap: 8 }}>
@@ -295,10 +315,12 @@ export function Ideas() {
 
       {(ideas.data ?? []).length ? (
         <div className="idea-toolbar">
-          <Segmented
-            label="Group ideas by" value={view} onChange={(v) => { setView(v); remember("yt-ideas-view", v); }}
-            options={[{ value: "game", label: `By game ${list.filter((i) => i.status !== "published").length}` }, { value: "stage", label: `Stage ${inProduction.length}` }]}
-          />
+          <select className="select input" value={view} onChange={(e) => { const v = e.target.value as BoardView; setView(v); remember("yt-ideas-view", v); }} aria-label="Group ideas by">
+            <option value="game">By game ({list.filter((i) => i.status !== "published").length})</option>
+            <option value="stage">By stage ({inProduction.length})</option>
+            <option value="date">By date</option>
+          </select>
+          {view === "date" ? null : <>
           <select className="select input" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} aria-label="Format">
             <option value="all">All formats</option>
             <option value="long">Long-form</option>
@@ -314,6 +336,7 @@ export function Ideas() {
             <option value="history">Best on your history</option>
             <option value="recommended">Best on recommended</option>
           </select>
+          </>}
         </div>
       ) : null}
       {checking.waiting > 0 || research.now || research.problem || checking.problem ? (
@@ -335,6 +358,8 @@ export function Ideas() {
             <p style={{ marginTop: 10 }}><a href="#/research">Open Research</a></p>
           </div>
         </div>
+      ) : view === "date" ? (
+        <Planner />
       ) : view === "game" ? (
         <div className={`stack${ideas.isFetching ? " fade" : ""}`} style={{ gap: 8 }}>
           {sections.length === 0 ? <div className="panel"><div className="empty"><h3>No open ideas</h3><p>Everything here has been published. Add the next one above.</p></div></div> : null}

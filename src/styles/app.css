@@ -1148,3 +1148,5 @@ button.nb-step { cursor: pointer; }
 .claude-intro-body { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }
 .claude-title { background: var(--surface); }
 .claude-tag { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-soft); color: var(--accent-strong); }
+
+.claude-line { margin: 0 0 14px; }

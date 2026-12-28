@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ago, compact, day, duration, hours, multiple, percentChange } from "../src/lib/format.ts";
-import { splitByBatch } from "../src/lib/suggestions.ts";
+import { claudeLine, splitByBatch } from "../src/lib/suggestions.ts";
 import { lengthRule } from "../src/lib/emotions.ts";
 import { byNewest, orderSections } from "../src/lib/ideaOrder.ts";
 import { daysSince, rhythmStatus, targetChoices, usualGap } from "../src/lib/rhythm.ts";
@@ -1146,5 +1146,15 @@ describe("Sections: old addresses land in the right place", () => {
     expect(NAV.slice(DOCK).map((n) => n.label)).toEqual(["Research", "Playbook", "Goals", "Comments", "Settings"]);
     expect(MAKE_TABS.map((t) => t.label)).toEqual(["Notebook", "Board", "Swings"]);
     expect(CHANNEL_TABS.map((t) => t.label)).toEqual(["Videos", "Charts", "Recap", "By game"]);
+  });
+});
+
+describe("New from Claude on the board", () => {
+  const sug = (id: string, batch: string) => ({ id, created_at: batch, suggested_at: batch, suggestion: { batch, made_by: "batch" } }) as unknown as Idea;
+  it("counts the newest batch and says how many earlier ones wait", () => {
+    expect(claudeLine([])).toBeNull();
+    expect(claudeLine([sug("a", "2026-12-20T10:00:00Z")])).toBe("1 new idea");
+    const list = [sug("a", "2026-12-20T10:00:00Z"), sug("b", "2026-12-20T10:00:00Z"), sug("c", "2026-12-01T10:00:00Z")];
+    expect(claudeLine(list)).toBe("2 new ideas, 1 earlier");
   });
 });

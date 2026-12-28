@@ -102,6 +102,7 @@ export function Suggested() {
 
   return (
     <>
+      <p className="small" style={{ margin: "0 0 10px" }}><a href="#/ideas/board">‹ Back to the board</a></p>
       <p className="soft" style={{ margin: "0 0 6px", maxWidth: "68ch" }}>Ideas written from what's working for you. Keep the ones you like.</p>
       <details className="intro-more" style={{ margin: "0 0 12px" }}>
         <summary>How this works</summary>
