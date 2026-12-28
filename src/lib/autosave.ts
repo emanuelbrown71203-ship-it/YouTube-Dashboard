@@ -83,7 +83,12 @@ export class Autosaver<F> {
   /** Why part of the form, as it stands, cannot be saved yet. */
   private heldNow(): string | null {
     const spec = this.spec();
-    return Object.values(spec.hold?.(spec.row(this.form), this.form) ?? {})[0] ?? null;
+    return this.saves(spec) ? Object.values(spec.hold?.(spec.row(this.form), this.form) ?? {})[0] ?? null : null;
+  }
+
+  /** A save would go ahead: the row exists, or a new one is ready to be made. Until then nothing is "held". */
+  private saves(spec: AutosaveSpec<F>): boolean {
+    return this.rowId !== null || (this.changed && Boolean(spec.create) && (spec.ready?.(this.form) ?? true));
   }
 
   /** Saves now (after any save already running). True when everything that can be saved is saved. */
@@ -132,7 +137,7 @@ export class Autosaver<F> {
     const spec = this.spec();
     const row = spec.row(this.form);
     const held = spec.hold?.(row, this.form) ?? {};
-    const heldMessage = Object.values(held)[0] ?? null;
+    const heldMessage = this.saves(spec) ? Object.values(held)[0] ?? null : null;
     const fields = without(row, Object.keys(held));
     try {
       if (this.rowId === null) {
@@ -273,3 +278,49 @@ export const ideaReady = (form: { title?: string | null }): boolean => Boolean(f
 /** An idea's title is never saved empty: the old one stays until a new one is typed. */
 export const ideaHold = (row: Row): Record<string, string> =>
   (row.title ? {} : { title: "Your title can't be empty, so the old one is kept." });
+
+/** Why a link can't be saved yet (it is half typed), or null when it can (or the box is empty). */
+export function linkHold(link: string | null | undefined): string | null {
+  const v = (link ?? "").trim();
+  return v && !/^https?:\/\//i.test(v) ? "The link should start with https://, so it isn't saved yet." : null;
+}
+
+/** What an editor holds of its saver. */
+export interface Autosave<F> {
+  state: SaveState;
+  /** Tell it the form as it now stands; it saves after a short pause. */
+  change(form: F): void;
+  /** Save now. True when everything that can be saved is saved. */
+  flush(): Promise<boolean>;
+  /** Newer saved text, swapped in only while the owner has not typed yet. */
+  reset(form: F): boolean;
+  /** The row's id: null for a new form until it has been made. */
+  readonly id: string | null;
+  readonly savedAny: boolean;
+  readonly touched: boolean;
+  readonly blocked: boolean;
+}
+
+/** The saver as an editor sees it: id and the rest are read when asked, so they are right after an `await`. */
+export function autosaveView<F>(saver: Autosaver<F>, state: SaveState): Autosave<F> {
+  return {
+    state,
+    change: (form) => saver.change(form),
+    flush: () => saver.flush(),
+    reset: (form) => saver.reset(form),
+    get id() { return saver.id; },
+    get savedAny() { return saver.savedAny; },
+    get touched() { return saver.touched; },
+    get blocked() { return saver.blocked; },
+  };
+}
+
+/**
+ * What to ask before an editor closes, or null to close at once: a new one with writing that can't be made
+ * yet would be lost, and something held back (an emptied title, a half-typed link) would stay as it was.
+ */
+export function askBeforeClosing(s: { id: string | null; blocked: boolean; state: SaveState }, needs: string): string | null {
+  if (s.id === null && s.blocked) return `${needs} Close without keeping it?`;
+  if (s.state.held) return `${s.state.held} Close anyway?`;
+  return null;
+}

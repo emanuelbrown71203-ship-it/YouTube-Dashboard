@@ -7,12 +7,13 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ClaudeDraft, DraftsProvider, keepPendingDrafts, useDraftScope } from "../components/drafts.tsx";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Loading, Segmented, Thumb, useToast } from "../components/ui.tsx";
-import { draftGoalPlan, saveIdea } from "../lib/api.ts";
+import { draftGoalPlan, insertRow, saveFields, saveIdea } from "../lib/api.ts";
+import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
 import { type NewDraft, ofPart } from "../lib/drafts.ts";
 import { ago, compact, count, day, duration, money, multiple, percent, whole } from "../lib/format.ts";
 import {
   bestVideo, byTopic, shortsWorthAVideo, type Comment, emptyWeeks, type Goal, type GoalDraft, goalProgress, growthKeys, kindWords, markComment, monthsWithData,
-  patchGoal, planMonth, planStatus, recap, saveGoal, saveTest, shortsFunnel, type Test, type TestDraft, testResult, themes, trashTest,
+  patchGoal, planMonth, planStatus, recap, shortsFunnel, type Test, type TestDraft, testResult, themes, trashTest,
   testCtr, videoTests, useChanges, useComments, useGoals, useReachDays, useTests, useVideoDays,
 } from "../lib/growth.ts";
 import { keys, useChannel, useConnection, useDaily, useIdeas, useVideos } from "../lib/hooks.ts";
@@ -253,7 +254,6 @@ export function Tests() {
   const changes = useChanges();
   const videos = useVideos();
   const queryClient = useQueryClient();
-  const toast = useToast();
   const [editing, setEditing] = useState<TestDraft | null>(null);
   const list = tests.data ?? [];
   const ids = useMemo(() => [...new Set(list.map((t) => t.video_id))].sort(), [list]);
@@ -352,7 +352,7 @@ export function Tests() {
       {editing ? (
         <TestEditor
           draft={editing} videos={videos.data ?? []} onClose={() => setEditing(null)}
-          onSaved={() => { setEditing(null); reload(); toast("Test saved."); }}
+          onSaved={() => { setEditing(null); reload(); }}
         />
       ) : null}
     </>
@@ -378,7 +378,6 @@ export function VideoTests({ video }: { video: Video }) {
   const changes = useChanges();
   const videos = useVideos();
   const queryClient = useQueryClient();
-  const toast = useToast();
   const [editing, setEditing] = useState<TestDraft | null>(null);
   const today = todayIso();
   const { list, summary } = videoTests(tests.data ?? [], video.id, today);
@@ -425,7 +424,7 @@ export function VideoTests({ video }: { video: Video }) {
       {editing ? (
         <TestEditor
           draft={editing} videos={videos.data ?? []} onClose={() => setEditing(null)}
-          onSaved={() => { setEditing(null); void queryClient.invalidateQueries({ queryKey: growthKeys.tests }); toast("Test saved."); }}
+          onSaved={() => { setEditing(null); void queryClient.invalidateQueries({ queryKey: growthKeys.tests }); }}
         />
       ) : null}
     </Fold>
@@ -434,33 +433,41 @@ export function VideoTests({ video }: { video: Video }) {
 
 function TestEditor(props: { draft: TestDraft; videos: Video[]; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
-  const [form, setForm] = useState<TestDraft>(props.draft);
-  const [saving, setSaving] = useState(false);
   const [find, setFind] = useState("");
-  const set = <K extends keyof TestDraft>(key: K, value: TestDraft[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const { form, formRef, set, update, saver } = useAutosaveForm<TestDraft>({
+    row: ({ id: _id, created_at: _created, ...f }) => ({ ...f, what: f.what.trim(), started_on: f.started_on ?? todayIso() }),
+    hold: (row): Record<string, string> => ({
+      ...(row.what ? {} : { what: "What you are testing can't be empty, so the old one is kept." }),
+      ...(row.video_id ? {} : { video_id: "Pick the video, so the old one is kept." }),
+    }),
+    ready: (f) => Boolean(f.video_id && f.what.trim()),
+    create: async (row) => {
+      const id = await insertRow("yt_tests", row);
+      formRef.current = { ...formRef.current, id };
+      update({ id });
+      return id;
+    },
+    patch: (id, fields, base) => saveFields("yt_tests", id, fields, base),
+  }, { id: props.draft.id ?? null, form: props.draft });
+  const close = async () => {
+    if (!(await closeSaving(saver, "Pick the video and say what you are testing to keep it."))) return;
+    if (saver.savedAny) props.onSaved(); else props.onClose();
+  };
   const picked = props.videos.find((v) => v.id === form.video_id);
   const matches = find.trim().length >= 2
     ? props.videos.filter((v) => v.title.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6)
     : [...props.videos].sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? "")).slice(0, 5);
   const num = (value: string) => (value.trim() === "" || !Number.isFinite(Number(value)) ? null : Number(value));
-  const save = async () => {
-    setSaving(true);
-    try {
-      await saveTest(form);
-      props.onSaved();
-    } catch (err) {
-      toast(message(err), { error: true });
-    } finally {
-      setSaving(false);
-    }
-  };
   return (
     <Drawer
-      title={form.id ? "Edit test" : "New test"} onClose={props.onClose}
+      title={form.id ? "Edit test" : "New test"} onClose={() => void close()}
       footer={(
         <>
           {form.id ? <button type="button" className="btn btn-danger" onClick={() => void trashTest(form.id!).then(props.onSaved, (e) => toast(message(e), { error: true }))}>Move to bin</button> : <span />}
-          <button type="button" className="btn btn-primary" disabled={saving || !form.video_id || !form.what.trim()} onClick={() => void save()}>{saving ? "Saving" : "Save test"}</button>
+          <div className="save-row">
+            <SaveStatus state={saver.state} />
+            <button type="button" className="btn btn-primary" onClick={() => void close()}>Done</button>
+          </div>
         </>
       )}
     >
@@ -685,7 +692,6 @@ function GoalRow({ goal, onEdit, compact }: { goal: Goal; onEdit?: () => void; c
 export function Goals() {
   const goals = useGoals();
   const queryClient = useQueryClient();
-  const toast = useToast();
   const ctx = useGoalContext();
   const [editing, setEditing] = useState<GoalDraft | null>(null);
   if (goals.isLoading) return <Loading label="Loading your goals" />;
@@ -708,61 +714,98 @@ export function Goals() {
       {editing ? (
         <GoalEditor
           draft={editing} videos={ctx.videos} subscribers={ctx.subscribers} onClose={() => setEditing(null)}
-          onSaved={() => { setEditing(null); void queryClient.invalidateQueries({ queryKey: growthKeys.goals }); toast("Goal saved."); }}
+          onSaved={() => { setEditing(null); void queryClient.invalidateQueries({ queryKey: growthKeys.goals }); }}
         />
       ) : null}
     </>
   );
 }
 
+/** A goal as its editor holds it: `one` = counted on one video, not any of its kind. */
+type GoalForm = GoalDraft & { one: boolean };
+
 function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: number | null; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
-  const [form, setForm] = useState<GoalDraft>(props.draft);
   const [find, setFind] = useState("");
-  const [saving, setSaving] = useState(false);
-  const set = <K extends keyof GoalDraft>(key: K, value: GoalDraft[K]) => setForm((f) => ({ ...f, [key]: value }));
-  // Claude's plan for a goal not saved yet waits here, and is kept with it when it is.
+  const KIND = { long: "long-form video", short: "Short", live: "stream" } as const;
+  /** The goal's name when the owner gives none. */
+  const autoName = (f: GoalForm) => {
+    const fmt = f.format ?? "long";
+    return f.kind === "subscribers" && f.target ? `Reach ${whole(f.target)} subscribers`
+      : f.kind === "video_views" && f.target ? (f.one && f.video_id ? `${whole(f.target)} views on one video` : `A ${KIND[fmt]} with ${whole(f.target)} views`) : "";
+  };
+  /** Where a new goal starts from: subscribers now, or the views of the video it counts (the best of its kind). */
+  const startOf = (f: GoalForm) => f.kind === "subscribers" ? props.subscribers
+    : f.kind === "video_views" ? (f.one ? props.videos.find((v) => v.id === f.video_id)?.views : bestVideo(props.videos, f.format ?? "long")?.views) ?? null : null;
+  const isNew = !props.draft.id;
+  // Claude's plan for a goal not made yet waits here, and is kept with it once it is.
   const [pendingDrafts, setPendingDrafts] = useState<NewDraft[]>([]);
+  const pendingRef = useRef(pendingDrafts);
+  pendingRef.current = pendingDrafts;
+  const first: GoalForm = { ...props.draft, one: Boolean(props.draft.video_id) };
+  const { form, formRef, update, saver } = useAutosaveForm<GoalForm>({
+    row: (f) => ({
+      kind: f.kind, title: f.title.trim() || autoName(f), due_on: f.due_on ?? null, notes: f.notes ?? null, plan: f.plan ?? null,
+      target: f.kind === "personal" ? null : f.target ?? null,
+      video_id: f.kind === "video_views" && f.one ? f.video_id ?? null : null,
+      format: f.kind === "video_views" && !f.one ? f.format ?? "long" : null,
+      start_value: f.start_value ?? null,
+    }),
+    hold: (row): Record<string, string> => ({
+      ...(row.title ? {} : { title: "The goal can't be empty, so the old one is kept." }),
+      ...(row.kind !== "personal" && !(Number(row.target) > 0) ? { target: "Give it a number to reach, so the old one is kept." } : {}),
+      ...(row.kind === "video_views" && formRef.current.one && !row.video_id ? { video_id: "Pick the video, so the old one is kept." } : {}),
+    }),
+    ready: (f) => (f.kind === "personal" ? f.title.trim() !== "" : Boolean(f.target && f.target > 0 && (f.kind !== "video_views" || !f.one || f.video_id))),
+    create: async (row) => {
+      const id = await insertRow("yt_goals", row);
+      // A plan Claude drafted before the goal existed is kept with it now.
+      const drafts = pendingRef.current;
+      if (drafts.length) {
+        try {
+          await keepPendingDrafts(drafts, { goal_id: id });
+          setPendingDrafts((list) => list.filter((d) => !drafts.includes(d)));
+        } catch (err) {
+          toast(`The goal is saved, but Claude's plan could not be kept with it: ${message(err)}`, { error: true });
+        }
+      }
+      formRef.current = { ...formRef.current, id };
+      update({ id });
+      return id;
+    },
+    patch: (id, fields, base) => saveFields("yt_goals", id, fields, base),
+  }, { id: props.draft.id ?? null, form: { ...first, start_value: isNew ? startOf(first) : first.start_value ?? null } });
+  /** A goal made in this drawer starts again from what its new kind or video has now. */
+  const change = (patch: Partial<GoalForm>) => {
+    const next = { ...formRef.current, ...patch };
+    update(isNew ? { ...patch, start_value: startOf(next) } : patch);
+  };
+  const set = <K extends keyof GoalForm>(key: K, value: GoalForm[K]) => change({ [key]: value } as Partial<GoalForm>);
+  const oneVideo = form.one;
   const picked = props.videos.find((v) => v.id === form.video_id);
   // A views goal is for one kind of video; Shorts never count towards a long-form goal.
   const format = form.format ?? "long";
   const best = bestVideo(props.videos, format);
-  const KIND = { long: "long-form video", short: "Short", live: "stream" } as const;
-  // Within that kind it counts any video unless the owner ties it to one.
-  const [oneVideo, setOneVideo] = useState(Boolean(props.draft.video_id));
   const matches = find.trim().length >= 2
     ? props.videos.filter((v) => v.title.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6)
     : [...props.videos].sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? "")).slice(0, 5);
   const target = form.target ?? null;
-  const auto = form.kind === "subscribers" && target ? `Reach ${whole(target)} subscribers`
-    : form.kind === "video_views" && target ? (form.video_id ? `${whole(target)} views on one video` : `A ${KIND[format]} with ${whole(target)} views`) : "";
-  const ready = form.kind === "personal" ? form.title.trim() !== "" : Boolean(target && target > 0 && (form.kind !== "video_views" || !oneVideo || form.video_id));
-  const save = async () => {
-    setSaving(true);
-    try {
-      const start = form.id ? form.start_value ?? null : form.kind === "subscribers" ? props.subscribers : form.kind === "video_views" ? (oneVideo ? picked?.views : best?.views) ?? null : null;
-      const id = await saveGoal({
-        ...form, title: form.title.trim() || auto, start_value: start,
-        target: form.kind === "personal" ? null : target, video_id: form.kind === "video_views" && oneVideo ? form.video_id ?? null : null,
-        format: form.kind === "video_views" && !oneVideo ? format : null,
-      });
-      // A plan Claude drafted before the goal was saved is kept with it now.
-      if (pendingDrafts.length && id) await keepPendingDrafts(pendingDrafts, { goal_id: id });
-      props.onSaved();
-    } catch (err) {
-      toast(message(err), { error: true });
-    } finally {
-      setSaving(false);
-    }
+  const auto = autoName(form);
+  const close = async () => {
+    if (!(await closeSaving(saver, form.kind === "personal" ? "Write the goal to keep it." : "Give the goal a number to reach to keep it."))) return;
+    if (saver.savedAny) props.onSaved(); else props.onClose();
   };
   return (
     <DraftsProvider goalId={form.id} pending={pendingDrafts} onPending={setPendingDrafts}>
     <Drawer
-      title={form.id ? "Edit goal" : "New goal"} onClose={props.onClose}
+      title={form.id ? "Edit goal" : "New goal"} onClose={() => void close()}
       footer={(
         <>
           {form.id ? <button type="button" className="btn btn-danger" onClick={() => void patchGoal(form.id!, { trashed_at: new Date().toISOString() }).then(props.onSaved, (e) => toast(message(e), { error: true }))}>Move to bin</button> : <span />}
-          <button type="button" className="btn btn-primary" disabled={saving || !ready} onClick={() => void save()}>{saving ? "Saving" : "Save goal"}</button>
+          <div className="save-row">
+            <SaveStatus state={saver.state} />
+            <button type="button" className="btn btn-primary" onClick={() => void close()}>Done</button>
+          </div>
         </>
       )}
     >
@@ -777,7 +820,7 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
         <div className="field">
           <span>Which video</span>
           <Segmented
-            label="Which video" value={oneVideo ? "one" : "any"} onChange={(v) => { setOneVideo(v === "one"); if (v === "any") set("video_id", null); }}
+            label="Which video" value={oneVideo ? "one" : "any"} onChange={(v) => change(v === "one" ? { one: true } : { one: false, video_id: null })}
             options={[{ value: "any", label: "Any of one kind" }, { value: "one", label: "One video" }]}
           />
           {!oneVideo ? (

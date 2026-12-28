@@ -1,23 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { resumeUnsaved } from "../lib/api.ts";
-import { Autosaver, type AutosaveSpec, type SaveState } from "../lib/autosave.ts";
+import { askBeforeClosing, type Autosave, Autosaver, autosaveView, type AutosaveSpec, type SaveState } from "../lib/autosave.ts";
 import { useToast } from "./ui.tsx";
-
-export interface Autosave<F> {
-  state: SaveState;
-  /** Tell it the form as it now stands; it saves after a short pause. */
-  change(form: F): void;
-  /** Save now. True when everything that can be saved is saved. */
-  flush(): Promise<boolean>;
-  /** Newer saved text, swapped in only while the owner has not typed yet. */
-  reset(form: F): boolean;
-  /** The row's id: null for a new form until it has been made. */
-  id: string | null;
-  savedAny: boolean;
-  touched: boolean;
-  blocked: boolean;
-}
 
 /**
  * Saves a form as the owner types (see `Autosaver`). It also saves at once when the app goes to the
@@ -46,16 +31,37 @@ export function useAutosave<F>(spec: AutosaveSpec<F>, start: { id: string | null
     };
   }, [saver]);
 
-  return {
-    state,
-    change: (form) => saver.change(form),
-    flush: () => saver.flush(),
-    reset: (form) => saver.reset(form),
-    id: saver.id,
-    savedAny: saver.savedAny,
-    touched: saver.touched,
-    blocked: saver.blocked,
+  return autosaveView(saver, state);
+}
+
+/** A form that saves itself: what it holds now, ways to change it, and its saver. */
+export function useAutosaveForm<F extends object>(spec: AutosaveSpec<F>, start: { id: string | null; form: F }) {
+  const [form, setForm] = useState<F>(start.form);
+  // The form as it stands, for the saver, which runs between renders.
+  const formRef = useRef(form);
+  const saver = useAutosave(spec, start);
+  const update = (patch: Partial<F>) => {
+    const next = { ...formRef.current, ...patch };
+    formRef.current = next;
+    setForm(next);
+    saver.change(next);
   };
+  const set = <K extends keyof F>(key: K, value: F[K]) => update({ [key]: value } as unknown as Partial<F>);
+  return { form, formRef, update, set, saver };
+}
+
+/**
+ * Closing an editor saves what is left first. `needs` says what a new one is missing ("Give the goal a
+ * number to reach to keep it."), asked about when there is writing but it can't be made yet. False when the
+ * owner chose to stay.
+ */
+export async function closeSaving<F>(saver: Autosave<F>, needs: string): Promise<boolean> {
+  const ask = askBeforeClosing(saver, needs);
+  if (ask && !window.confirm(ask)) return false;
+  if (await saver.flush()) return true;
+  return window.confirm(saver.id === null
+    ? "This isn't saved: there's no connection. Close it anyway? It will be lost."
+    : "Not saved yet: there's no connection. Close anyway? Your writing stays on this device and saves when you're back online.");
 }
 
 /** "Saving…", "Saved", why something is not saved yet, or "Not saved yet" while offline. */

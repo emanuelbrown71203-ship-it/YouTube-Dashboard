@@ -17,7 +17,7 @@ import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, FormatTag, Icon, Loading, Mult, useToast } from "../components/ui.tsx";
 import type { IntroCheck, PieceReading, TitleCheck } from "../lib/api.ts";
 import { readField, saveFields, saveIdea } from "../lib/api.ts";
-import type { Row } from "../lib/autosave.ts";
+import { askBeforeClosing, linkHold, type Row } from "../lib/autosave.ts";
 import { takePendingIdea } from "../lib/draft.ts";
 import { lengthRule } from "../lib/emotions.ts";
 import { compact, day } from "../lib/format.ts";
@@ -637,7 +637,7 @@ function NotesPage({ idea, save, write, fresh, next }: PageProps & { next: React
       <PaperText
         label="Inspiration link" kind="line" value={idea.inspiration_url} empty="Tap to add a link to a video that inspired it" inputType="url"
         onSave={(v) => write({ inspiration_url: v })} fresh={fresh("inspiration_url")}
-        hold={(d) => (d.trim() && !/^https?:\/\//i.test(d.trim()) ? "The link should start with https://, so it isn't saved yet." : null)}
+        hold={linkHold}
         view={(v) => <a href={v} target="_blank" rel="noreferrer">{v}</a>}
       />
     </>
@@ -767,6 +767,8 @@ function PaperEditing(props: PaperProps & { start: string; onDone: () => void })
     // Once, when the box opens.
   }, []);
   const done = async () => {
+    const ask = askBeforeClosing(saver, "");
+    if (ask && !window.confirm(ask)) return;
     const saved = await saver.flush();
     if (!saved) toast("Not saved yet: no connection. It's kept on this device and saves when you're back online.", { error: true });
     props.onDone();

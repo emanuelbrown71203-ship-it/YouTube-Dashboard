@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ClipboardEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Drawer, ErrorNote, Icon, Loading, Mult, Segmented, useNear, useToast } from "../components/ui.tsx";
 import {
-  addIdeaRef, findOutsideThumbs, getIdeaCheckVideos, getIdeaRefs, getThumbGallery, type IdeaRef, lookupVideo, patchIdeaRef,
+  addIdeaRef, findOutsideThumbs, saveFields, getIdeaCheckVideos, getIdeaRefs, getThumbGallery, type IdeaRef, lookupVideo, patchIdeaRef,
 } from "../lib/api.ts";
 import { bigEnough, MIN_OUTLIER_VIEWS, minOutlierViews } from "../../supabase/functions/yt-api/scoring.ts";
 import { setPendingIdea } from "../lib/draft.ts";
@@ -16,6 +16,7 @@ import { navigate } from "../lib/router.ts";
 import { currentGames, type GalleryFilter, galleryItems, type GalleryItem, gameOfThumb, ytThumb } from "../lib/thumbs.ts";
 import type { Idea, IdeaDraft, RefInput } from "../lib/types.ts";
 import { PictureCrop, pictureKey, RefPicture } from "./RefPictures.tsx";
+import { useAutosave } from "../components/autosave.tsx";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Try again.");
@@ -24,6 +25,29 @@ const galleryKey = ["thumb-gallery"];
 
 export const useThumbGallery = () => useQuery({ queryKey: galleryKey, queryFn: getThumbGallery, staleTime: 5 * 60_000 });
 export const useIdeaRefs = () => useQuery({ queryKey: refsKey, queryFn: getIdeaRefs, staleTime: 60_000 });
+
+/** The owner's note on a reference: saved as they type, like everything they write. */
+function RefNote(props: { id: string; note: string | null; label: string }) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(props.note ?? "");
+  const saver = useAutosave<string>({
+    row: (v) => ({ note: v.trim() || null }),
+    patch: async (id, fields, base) => {
+      await saveFields("yt_idea_refs", id, fields, base);
+      queryClient.setQueryData<IdeaRef[]>(refsKey, (list) => list?.map((r) => (r.id === id ? { ...r, ...fields } as IdeaRef : r)));
+    },
+  }, { id: props.id, form: props.note ?? "" });
+  const failed = saver.state.status === "failed";
+  return (
+    <>
+      <input
+        className="input ref-note" value={value} placeholder="What to take from it" aria-label={`What to take from ${props.label}`} maxLength={300}
+        onChange={(e) => { setValue(e.target.value); saver.change(e.target.value); }} onBlur={() => void saver.flush()}
+      />
+      {failed ? <span className="save-status warn" role="status">Not saved yet. Trying again…</span> : null}
+    </>
+  );
+}
 
 /** A found video in the shape an idea keeps. */
 export const refFrom = (v: { id?: string; video_id?: string; title: string | null; channel_title?: string | null; channel?: string | null; channel_subscribers?: number | null; subscribers?: number | null; views: number | null; outlier_score?: number | null; score?: number | null; published_at?: string | null; published?: string | null }): RefInput & { video_id: string } => ({
@@ -414,15 +438,6 @@ export function IdeaRefs(props: { idea: IdeaDraft; onPending: (refs: RefInput[])
       toast(message(err), { error: true });
     }
   };
-  const note = async (id: string, value: string, before: string | null) => {
-    if ((value.trim() || null) === (before ?? null)) return;
-    try {
-      await patchIdeaRef(id, { note: value.trim() || null });
-      await reload();
-    } catch (err) {
-      toast(message(err), { error: true });
-    }
-  };
   const framing = queue.files[0];
   return (
     <div className="field" onPaste={paste}>
@@ -455,12 +470,7 @@ export function IdeaRefs(props: { idea: IdeaDraft; onPending: (refs: RefInput[])
                       {r.id ? null : <div className="small muted">Kept when the idea is saved</div>}
                     </>
                   )}
-                  {r.id ? (
-                    <input
-                      className="input ref-note" defaultValue={r.note ?? ""} placeholder="What to take from it" aria-label={`What to take from ${label}`} maxLength={300}
-                      onBlur={(e) => void note(r.id!, e.target.value, r.note ?? null)}
-                    />
-                  ) : null}
+                  {r.id ? <RefNote id={r.id} note={r.note ?? null} label={label} /> : null}
                   <div className="row" style={{ gap: 4 }}>
                     {r.video_id ? <a className="btn btn-quiet btn-small" href={`https://www.youtube.com/watch?v=${r.video_id}`} target="_blank" rel="noreferrer">Open</a> : null}
                     <button type="button" className="btn btn-quiet btn-small" onClick={() => void remove(r)}>Remove</button>

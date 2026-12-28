@@ -21,7 +21,7 @@ import { IdeaRefs, RefStrip, useIdeaRefs } from "./Thumbnails.tsx";
 import { addIdeaRef } from "../lib/api.ts";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { SaveStatus, useAutosave } from "../components/autosave.tsx";
-import { ideaHold, ideaReady, ideaRow } from "../lib/autosave.ts";
+import { askBeforeClosing, ideaHold, ideaReady, ideaRow } from "../lib/autosave.ts";
 import { ClaudeDraft, draftsKey, DraftsProvider, keepPendingDrafts } from "../components/drafts.tsx";
 import { NotesBox } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Icon, Loading, Mult, Segmented, useToast } from "../components/ui.tsx";
@@ -518,10 +518,9 @@ export function IdeaEditor(props: {
    * (from Research, a creator's hit) and was not touched is kept on Done, and asked about on the X.
    */
   const finish = async (kept: boolean) => {
-    if (saver.id === null) {
-      if (saver.blocked && !window.confirm("Give the idea a title to keep it. Close without keeping it?")) return;
-      if (!saver.touched && ideaReady(formRef.current) && (kept || window.confirm("Keep this idea?"))) saver.change(formRef.current);
-    }
+    const ask = askBeforeClosing(saver, "Give the idea a title to keep it.");
+    if (ask && !window.confirm(ask)) return;
+    if (saver.id === null && !saver.touched && ideaReady(formRef.current) && (kept || window.confirm("Keep this idea?"))) saver.change(formRef.current);
     if (!(await saver.flush())) {
       const lost = saver.id === null;
       if (!window.confirm(lost

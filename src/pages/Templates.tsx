@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Icon, Loading, Segmented, useToast } from "../components/ui.tsx";
-import { ApiError, checkIdea, connector, fail, type PastedIdea, readPastedIdeas, saveIdea, type TemplateCheck } from "../lib/api.ts";
+import { checkIdea, connector, fail, insertRow, type PastedIdea, readPastedIdeas, saveFields, saveIdea, type TemplateCheck } from "../lib/api.ts";
+import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
 import { ago } from "../lib/format.ts";
 import { checkCount, plainNote, untickAll } from "../lib/notes.ts";
 import { supabase } from "../lib/supabase.ts";
@@ -39,16 +40,6 @@ async function getTemplates(): Promise<Template[]> {
   return (data ?? []) as unknown as Template[];
 }
 
-async function saveTemplate(draft: TemplateDraft): Promise<void> {
-  const fields = { kind: draft.kind, name: draft.name.trim(), body: draft.body.trim(), active: draft.active ?? true };
-  if (!fields.name) throw new ApiError("Give the template a name first.", "bad_request");
-  if (!fields.body) throw new ApiError("Write the template first.", "bad_request");
-  const { error } = draft.id
-    ? await supabase.from("yt_templates").update(fields).eq("id", draft.id)
-    : await supabase.from("yt_templates").insert(fields);
-  fail(error);
-}
-
 async function patchTemplate(id: string, fields: { active?: boolean; trashed_at?: string | null; body?: string }): Promise<void> {
   const { error } = await supabase.from("yt_templates").update(fields).eq("id", id);
   fail(error);
@@ -78,27 +69,45 @@ async function share(title: string, text: string, toast: ReturnType<typeof useTo
 
 function TemplateEditor({ draft, onClose, onSaved }: { draft: TemplateDraft; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
-  const [form, setForm] = useState<TemplateDraft>(draft);
-  const [saving, setSaving] = useState(false);
-  const set = <K extends keyof TemplateDraft>(key: K, value: TemplateDraft[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const run = async (work: Promise<void>) => {
-    setSaving(true);
+  const { form, formRef, set, update, saver } = useAutosaveForm<TemplateDraft>({
+    row: (f) => ({ kind: f.kind, name: f.name.trim(), body: f.body.trim(), active: f.active ?? true }),
+    hold: (row): Record<string, string> => ({
+      ...(row.name ? {} : { name: "The name can't be empty, so the old one is kept." }),
+      ...(row.body ? {} : { body: "The template can't be empty, so the old one is kept." }),
+    }),
+    ready: (f) => Boolean(f.name.trim() && f.body.trim()),
+    create: async (row) => {
+      const id = await insertRow("yt_templates", row);
+      formRef.current = { ...formRef.current, id };
+      update({ id });
+      return id;
+    },
+    patch: (id, fields, base) => saveFields("yt_templates", id, fields, base),
+  }, { id: draft.id ?? null, form: draft });
+  const close = async () => {
+    if (!(await closeSaving(saver, "Give the template a name and write it to keep it."))) return;
+    if (saver.savedAny) onSaved();
+    onClose();
+  };
+  const bin = async () => {
     try {
-      await work;
+      await patchTemplate(form.id!, { trashed_at: new Date().toISOString() });
       onSaved();
       onClose();
     } catch (err) {
       toast(message(err), { error: true });
     }
-    setSaving(false);
   };
   return (
     <Drawer
-      title={form.id ? "Edit template" : "New template"} onClose={onClose}
+      title={form.id ? "Edit template" : "New template"} onClose={() => void close()}
       footer={(
         <>
-          {form.id ? <button type="button" className="btn btn-danger" disabled={saving} onClick={() => void run(patchTemplate(form.id!, { trashed_at: new Date().toISOString() }))}>Move to bin</button> : <span />}
-          <button type="button" className="btn btn-primary" disabled={saving || !form.name.trim() || !form.body.trim()} onClick={() => void run(saveTemplate(form))}>{saving ? "Saving" : "Save template"}</button>
+          {form.id ? <button type="button" className="btn btn-danger" onClick={() => void bin()}>Move to bin</button> : <span />}
+          <div className="save-row">
+            <SaveStatus state={saver.state} />
+            <button type="button" className="btn btn-primary" onClick={() => void close()}>Done</button>
+          </div>
         </>
       )}
     >

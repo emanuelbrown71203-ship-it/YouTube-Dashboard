@@ -506,6 +506,17 @@ async function writeFields(name: AutosaveTable, id: string, fields: Row): Promis
  * closing the app or losing the connection loses nothing (`resumeUnsaved` sends it later). `base` is what the
  * database held for those fields before.
  */
+/** Makes a row and gives back its id. */
+export async function insertRow(name: AutosaveTable, fields: Row): Promise<string> {
+  const { data, error } = await (supabase.from(name) as unknown as {
+    insert(v: Row): { select(c: string): PromiseLike<{ data: { id: string }[] | null; error: { message: string; code?: string } | null }> };
+  }).insert(fields).select("id");
+  fail(error);
+  const id = data?.[0]?.id;
+  if (!id) throw new ApiError("That could not be saved. Reload and try again.", "bad_request");
+  return id;
+}
+
 export async function saveFields(name: AutosaveTable, id: string, fields: Row, base: Row): Promise<void> {
   const store = deviceStore();
   try {

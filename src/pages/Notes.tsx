@@ -4,7 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Icon, Loading, useToast } from "../components/ui.tsx";
-import { ApiError, fail } from "../lib/api.ts";
+import { ApiError, fail, saveFields } from "../lib/api.ts";
+import { linkHold } from "../lib/autosave.ts";
+import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
 import { ago } from "../lib/format.ts";
 import { ofTheDay } from "../lib/daily.ts";
 import { supabase } from "../lib/supabase.ts";
@@ -115,27 +117,38 @@ function QuickLine({ onSaved }: { onSaved: () => void }) {
 
 function NoteEditor({ note, onClose, onSaved }: { note: Note; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
-  const [form, setForm] = useState<Note>(note);
-  const [saving, setSaving] = useState(false);
-  const set = <K extends keyof Note>(key: K, value: Note[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const run = async (work: Promise<void>) => {
-    setSaving(true);
+  const { form, set, saver } = useAutosaveForm<Note>({
+    row: (f) => ({ text: f.text.trim(), source: f.source?.trim() || null, source_url: f.source_url?.trim() || null, topic: f.topic?.trim() || null, on_front: f.on_front }),
+    hold: (row): Record<string, string> => {
+      const link = linkHold(row.source_url as string | null);
+      return { ...(row.text ? {} : { text: "A line can't be empty, so the old one is kept. Bin it instead." }), ...(link ? { source_url: link } : {}) };
+    },
+    patch: (id, fields, base) => saveFields("yt_notes", id, fields, base),
+  }, { id: note.id, form: note });
+  const close = async () => {
+    if (!(await closeSaving(saver, ""))) return;
+    if (saver.savedAny) onSaved();
+    onClose();
+  };
+  const bin = async () => {
     try {
-      await work;
+      await patchNote(note.id, { trashed_at: new Date().toISOString() });
       onSaved();
       onClose();
     } catch (err) {
       toast(message(err), { error: true });
     }
-    setSaving(false);
   };
   return (
     <Drawer
-      title="Edit line" onClose={onClose}
+      title="Edit line" onClose={() => void close()}
       footer={(
         <>
-          <button type="button" className="btn btn-danger" disabled={saving} onClick={() => void run(patchNote(note.id, { trashed_at: new Date().toISOString() }))}>Move to bin</button>
-          <button type="button" className="btn btn-primary" disabled={saving || !form.text.trim()} onClick={() => void run(saveNote(form))}>{saving ? "Saving" : "Save line"}</button>
+          <button type="button" className="btn btn-danger" onClick={() => void bin()}>Move to bin</button>
+          <div className="save-row">
+            <SaveStatus state={saver.state} />
+            <button type="button" className="btn btn-primary" onClick={() => void close()}>Done</button>
+          </div>
         </>
       )}
     >

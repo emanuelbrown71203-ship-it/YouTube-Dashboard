@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Autosaver, type AutosaveSpec, type KeyStore, type Row, dropLocal, ideaHold, ideaReady, ideaRow, keepLocal, resumeLocal } from "../src/lib/autosave.ts";
+import { Autosaver, autosaveView, type AutosaveSpec, type KeyStore, type Row, askBeforeClosing, dropLocal, ideaHold, ideaReady, ideaRow, keepLocal, linkHold, resumeLocal } from "../src/lib/autosave.ts";
 import type { IdeaDraft } from "../src/lib/types.ts";
 
 type Form = { title: string; hook: string | null };
@@ -139,6 +139,26 @@ describe("Autosave", () => {
     expect(r.calls.map((c) => c.kind)).toEqual(["create"]);
   });
 
+  it("what an editor reads after a save is live, not what it was when the screen was drawn", async () => {
+    const r = recorder({ ready: (f) => f.title.trim() !== "" });
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null));
+    const view = autosaveView(s, s.state);
+    s.change({ title: "Typed and closed at once", hook: null });
+    await view.flush();
+    expect(view.id).toBe("new-id");
+    expect(view.savedAny).toBe(true);
+    expect(view.touched).toBe(true);
+  });
+
+  it("a new form that can't be made yet says nothing is held, even after a save pass (nothing old is kept)", async () => {
+    const r = recorder({ ready: (f) => f.title.trim() !== "", hold: (row): Record<string, string> => (row.title ? {} : { title: "Empty, so the old one is kept." }) });
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null));
+    await s.flush();
+    expect(s.state.held).toBeNull();
+    s.change({ title: "", hook: "a hook" });
+    expect(s.state.held).toBeNull();
+  });
+
   it("says when a new form has writing but cannot be made yet", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "" });
     const s = new Autosaver(() => r.spec, start({ title: "" }, null));
@@ -234,6 +254,31 @@ describe("Autosave: the idea editor", () => {
   it("an emptied title is held, the rest still saves", () => {
     expect(ideaHold({ title: "", hook: "a" })).toEqual({ title: "Your title can't be empty, so the old one is kept." });
     expect(ideaHold({ title: "A", hook: "a" })).toEqual({});
+  });
+});
+
+describe("Autosave: goals, tests, lines, templates, scripts", () => {
+  it("a link is held until it starts with https", () => {
+    expect(linkHold("htt")).toBe("The link should start with https://, so it isn't saved yet.");
+    expect(linkHold("https://a")).toBeNull();
+    expect(linkHold("http://a")).toBeNull();
+    expect(linkHold("")).toBeNull();
+    expect(linkHold(null)).toBeNull();
+  });
+});
+
+describe("Autosave: closing an editor", () => {
+  const idle = { status: "saved" as const, held: null };
+  it("asks before dropping a new one that can't be made yet", () => {
+    expect(askBeforeClosing({ id: null, blocked: true, state: idle }, "Give the idea a title to keep it.")).toBe("Give the idea a title to keep it. Close without keeping it?");
+  });
+  it("asks before closing on something held back, so a half-typed link is not lost unseen", () => {
+    expect(askBeforeClosing({ id: "a", blocked: false, state: { status: "saved", held: "The link should start with https://, so it isn't saved yet." } }, ""))
+      .toBe("The link should start with https://, so it isn't saved yet. Close anyway?");
+  });
+  it("closes without asking when everything is saved", () => {
+    expect(askBeforeClosing({ id: "a", blocked: false, state: idle }, "")).toBeNull();
+    expect(askBeforeClosing({ id: null, blocked: false, state: { status: "idle", held: null } }, "x")).toBeNull();
   });
 });
 

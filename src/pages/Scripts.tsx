@@ -5,7 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Icon, Loading, useToast } from "../components/ui.tsx";
-import { ApiError, fail } from "../lib/api.ts";
+import { fail, insertRow, saveFields } from "../lib/api.ts";
+import { linkHold } from "../lib/autosave.ts";
+import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
 import { ago, multiple, whole } from "../lib/format.ts";
 import { useVideos } from "../lib/hooks.ts";
 import { guessVideo, scriptVideos } from "../lib/scriptMatch.ts";
@@ -33,19 +35,6 @@ async function getScripts(): Promise<Script[]> {
   const { data, error } = await supabase.from("yt_scripts").select(COLUMNS).is("trashed_at", null).order("created_at", { ascending: false }).limit(200);
   fail(error);
   return (data ?? []) as unknown as Script[];
-}
-
-async function saveScript(draft: ScriptDraft): Promise<void> {
-  const title = draft.title.trim(), body = draft.body.trim();
-  if (!title) throw new ApiError("Give the script a name first, such as the video it was for.", "bad_request");
-  if (!body) throw new ApiError("Paste the script in first.", "bad_request");
-  const url = draft.source_url?.trim() || null;
-  if (url && !/^https?:\/\//i.test(url)) throw new ApiError("The link should start with https://", "bad_request");
-  const fields = { title, body: body.slice(0, MAX_LENGTH), topic: draft.topic?.trim() || null, source_url: url, video_id: draft.video_id || null };
-  const { error } = draft.id
-    ? await supabase.from("yt_scripts").update(fields).eq("id", draft.id)
-    : await supabase.from("yt_scripts").insert(fields);
-  fail(error);
 }
 
 async function binScript(id: string): Promise<void> {
@@ -143,29 +132,43 @@ function ScriptReader(props: { script: Script; onClose: () => void; onEdit: () =
 }
 
 function ScriptEditor(props: { draft: ScriptDraft; onClose: () => void; onSaved: () => void }) {
-  const toast = useToast();
   const videos = useVideos();
-  const [form, setForm] = useState<ScriptDraft>(props.draft);
-  const [saving, setSaving] = useState(false);
-  const set = <K extends keyof ScriptDraft>(key: K, value: ScriptDraft[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const save = async () => {
-    setSaving(true);
-    try {
-      await saveScript(form);
-      toast("Script saved.");
-      props.onSaved();
-    } catch (err) {
-      toast(message(err), { error: true });
-    }
-    setSaving(false);
+  const { form, formRef, set, update, saver } = useAutosaveForm<ScriptDraft>({
+    row: (f) => ({
+      title: f.title.trim(), body: f.body.trim().slice(0, MAX_LENGTH), topic: f.topic?.trim() || null,
+      source_url: f.source_url?.trim() || null, video_id: f.video_id || null,
+    }),
+    hold: (row): Record<string, string> => {
+      const link = linkHold(row.source_url as string | null);
+      return {
+        ...(row.title ? {} : { title: "What it was for can't be empty, so the old one is kept." }),
+        ...(row.body ? {} : { body: "The script can't be empty, so the old one is kept." }),
+        ...(link ? { source_url: link } : {}),
+      };
+    },
+    ready: (f) => Boolean(f.title.trim() && f.body.trim()),
+    create: async (row) => {
+      const id = await insertRow("yt_scripts", row);
+      formRef.current = { ...formRef.current, id };
+      update({ id });
+      return id;
+    },
+    patch: (id, fields, base) => saveFields("yt_scripts", id, fields, base),
+  }, { id: props.draft.id ?? null, form: props.draft });
+  const close = async () => {
+    if (!(await closeSaving(saver, "Say what it was for and paste the script to keep it."))) return;
+    if (saver.savedAny) props.onSaved(); else props.onClose();
   };
   return (
     <Drawer
-      title={form.id ? "Edit script" : "Add a script"} onClose={props.onClose}
+      title={form.id ? "Edit script" : "Add a script"} onClose={() => void close()}
       footer={(
         <>
           <span />
-          <button type="button" className="btn btn-primary" disabled={saving || !form.title.trim() || !form.body.trim()} onClick={() => void save()}>{saving ? "Saving" : "Save script"}</button>
+          <div className="save-row">
+            <SaveStatus state={saver.state} />
+            <button type="button" className="btn btn-primary" onClick={() => void close()}>Done</button>
+          </div>
         </>
       )}
     >
