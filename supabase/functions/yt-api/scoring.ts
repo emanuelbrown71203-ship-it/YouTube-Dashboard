@@ -631,3 +631,36 @@ export function textKey(text: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
+
+// ---------------------------------------------------------------------------
+// Creators: the channels the owner follows, and which of their videos to show
+// ---------------------------------------------------------------------------
+
+/** A creator's hit: at least twice their usual in that format, over the views floor, from the last 180 days. */
+export const CREATOR_HIT = { min: 2, days: 180 } as const;
+/** How many of a creator's newest uploads their page shows in each format. */
+export const CREATOR_LATEST = 10;
+
+export interface ScoredUpload extends RecentUpload {
+  /** Views against their usual in that format: 2 = twice the usual. */
+  score: number;
+}
+
+const timesUsual = (views: number, typical: number) => Math.round((100 * views) / typical) / 100;
+
+/** The creator's hits in one format, the biggest first. Nothing without a usual to measure against. */
+export function creatorHits(recent: RecentUpload[], typical: number | null, format: "long" | "short", now: Date): ScoredUpload[] {
+  if (!typical || typical <= 0) return [];
+  return recent
+    .filter((r) => ageDays(r.published_at, now) <= CREATOR_HIT.days && bigEnough(r.views, format))
+    .map((r) => ({ ...r, score: timesUsual(r.views, typical) }))
+    .filter((r) => r.score >= CREATOR_HIT.min)
+    .sort((a, b) => b.score - a.score);
+}
+
+/** The videos a creator's page shows in one format: the newest few, then every hit, once each. */
+export function creatorShownIds(recent: RecentUpload[], typical: number | null, format: "long" | "short", now: Date): string[] {
+  const ids = recent.slice(0, CREATOR_LATEST).map((r) => r.id);
+  for (const hit of creatorHits(recent, typical, format, now)) if (!ids.includes(hit.id)) ids.push(hit.id);
+  return ids;
+}

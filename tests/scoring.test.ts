@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeKeyword, classifyFormat, keywordWords, median, outlierScore, parseIsoDuration, type PublicVideo,
   scoreOutlier, sortOutliers, titleMatches, typicalViews, viewsPerDay,
+  CREATOR_HIT, CREATOR_LATEST, creatorHits, creatorShownIds, type RecentUpload,
 } from "../supabase/functions/yt-api/scoring.ts";
 import { contentType, trafficGroup, yearRanges } from "../supabase/functions/yt-api/sync.ts";
 
@@ -286,4 +287,31 @@ describe("checking one idea against YouTube", () => {
     expect(bigEnough(null, "long")).toBe(false);
   });
 
+});
+
+describe("Creators: hits and what is shown", () => {
+  const up = (id: string, views: number, days: number): RecentUpload =>
+    ({ id, title: `Video ${id}`, views, likes: null, comments: null, published_at: daysAgo(days), duration_s: 900 });
+  it("counts a hit at twice their usual, over the views floor and from the last 180 days", () => {
+    expect(CREATOR_HIT).toEqual({ min: 2, days: 180 });
+    const recent = [up("a", 20_000, 5), up("b", 19_000, 6), up("c", 9_000, 7), up("d", 40_000, 200), up("e", 50_000, 20)];
+    const hits = creatorHits(recent, 10_000, "long", NOW);
+    expect(hits.map((h) => h.id)).toEqual(["e", "a"]);
+    expect(hits[0].score).toBe(5);
+    expect(creatorHits(recent, 3_000, "long", NOW).map((h) => h.id)).not.toContain("c");
+    expect(creatorHits(recent, null, "long", NOW)).toEqual([]);
+  });
+  it("needs 100,000 views for a Short", () => {
+    const recent = [up("s1", 90_000, 3), up("s2", 150_000, 3)];
+    expect(creatorHits(recent, 10_000, "short", NOW).map((h) => h.id)).toEqual(["s2"]);
+  });
+  it("shows the newest uploads plus every older hit, once each", () => {
+    expect(CREATOR_LATEST).toBe(10);
+    const recent = Array.from({ length: 30 }, (_, i) => up(`v${i}`, i === 20 ? 90_000 : i === 2 ? 80_000 : 10_000, i * 3 + 1));
+    const shown = creatorShownIds(recent, 10_000, "long", NOW);
+    expect(shown).toHaveLength(11);
+    expect(new Set(shown).size).toBe(11);
+    expect(shown).toContain("v20");
+    expect(shown.slice(0, 10)).toEqual(recent.slice(0, 10).map((r) => r.id));
+  });
 });

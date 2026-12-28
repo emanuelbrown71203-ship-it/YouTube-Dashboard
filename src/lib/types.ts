@@ -276,6 +276,16 @@ export interface ResearchChannel {
   recent_short: RecentUpload[];
   baseline_long_at: string | null;
   baseline_short_at: string | null;
+  /** The game this creator is followed for, spelled like a video's game; null = a variety creator. */
+  creator_game: string | null;
+}
+
+/** The AI's reading of one of a creator's videos: which game it is, and its idea in a few words. */
+export interface CreatorVideo {
+  id: string;
+  channel_id: string;
+  game: string | null;
+  idea: string | null;
 }
 
 export interface SavedVideo {

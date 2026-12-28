@@ -9,7 +9,7 @@ import { lineByLine, sentences } from "../supabase/functions/yt-api/growth.ts";
 import { centreOn, clampCrop, defaultCrop, fitWithin, pictureFiles, resizeCrop, widestFrame } from "../src/lib/pictures.ts";
 import { auditAll, dominantTagWord } from "../src/lib/seo.ts";
 import { bucket, change, fillDays, headline, libraryComplete, myTopics, splitPeriod, timeline, titleStats, totals } from "../src/lib/stats.ts";
-import type { DailyRow, FormatDailyRow, Idea, Video } from "../src/lib/types.ts";
+import type { DailyRow, FormatDailyRow, Idea, ResearchChannel, Video } from "../src/lib/types.ts";
 import { CHANNEL_TABS, DOCK, MAKE_TABS, NAV, redirectFor } from "../src/lib/sections.ts";
 
 const NOW = new Date("2026-11-16T12:00:00Z");
@@ -1179,5 +1179,56 @@ describe("Copy names only places that exist", () => {
     const stale = [/Home shows/, /<h1>Home<\/h1>/, /on the Ideas board/, /See them in Suggested/];
     const found = files.flatMap((f) => stale.filter((re) => re.test(readFileSync(f, "utf8"))).map((re) => `${f} ${re}`));
     expect(found).toEqual([]);
+  });
+});
+
+describe("Creators page", () => {
+  const NOW = new Date("2026-12-28T12:00:00Z");
+  const ago = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString();
+  const up = (id: string, views: number, days: number) => ({ id, title: `Video ${id}`, views, likes: null, comments: null, published_at: ago(days), duration_s: 900 });
+  const creator = (over: Partial<ResearchChannel> = {}): ResearchChannel => ({
+    id: "UCaaaaaaaaaaaaaaaaaaaaaa", title: "Someone", handle: "@someone", thumbnail_url: null, subscribers: 1000, subscribers_hidden: false,
+    views: null, videos: null, watched: true, typical_long: null, typical_short: null, uploads_30d_long: 0, uploads_30d_short: 0,
+    recent_long: [], recent_short: [], baseline_long_at: null, baseline_short_at: null, creator_game: null, ...over,
+  });
+  it("picks the format they post most, long-form on a tie", async () => {
+    const { hasFormat, mainFormat } = await import("../src/lib/creators.ts");
+    const shortsOnly = creator({ recent_short: [up("s", 1, 2)], uploads_30d_short: 4 });
+    expect(mainFormat(shortsOnly)).toBe("short");
+    expect(hasFormat(shortsOnly, "long")).toBe(false);
+    expect(hasFormat(shortsOnly, "short")).toBe(true);
+    expect(mainFormat(creator({ recent_long: [up("l", 1, 2)], recent_short: [up("s", 1, 2)], uploads_30d_long: 2, uploads_30d_short: 2 }))).toBe("long");
+    expect(mainFormat(creator({ recent_short: [up("s", 1, 90)], uploads_30d_long: 0, uploads_30d_short: 0 }))).toBe("short");
+  });
+  it("sets their last 30 days against their usual, leaving out uploads under 3 days old", async () => {
+    const { monthVsUsual } = await import("../src/lib/creators.ts");
+    const c = creator({ typical_long: 100_000, recent_long: [up("new", 900_000, 1), up("a", 100_000, 4), up("b", 200_000, 10), up("c", 300_000, 20), up("old", 5, 40)] });
+    expect(monthVsUsual(c, "long", NOW)).toBe(2);
+    expect(monthVsUsual({ ...c, typical_long: null }, "long", NOW)).toBeNull();
+    expect(monthVsUsual(creator({ typical_long: 100, recent_long: [up("old", 5, 40)] }), "long", NOW)).toBeNull();
+  });
+  it("finds what is working right now, one format at a time", async () => {
+    const { workingNow } = await import("../src/lib/creators.ts");
+    const one = creator({ id: "UC1", title: "One", typical_long: 10_000, typical_short: 50_000,
+      recent_long: [up("a", 50_000, 3), up("b", 30_000, 10), up("old", 90_000, 40)], recent_short: [up("s", 400_000, 5)] });
+    const two = creator({ id: "UC2", title: "Two", typical_long: 20_000, recent_long: [up("c", 80_000, 8), up("d", 45_000, 12)] });
+    const long = workingNow([one, two], "long", NOW);
+    expect(long.map((w) => w.id)).toEqual(["a", "c", "b"]);
+    expect(long[0]).toMatchObject({ channel: "One", channel_id: "UC1", format: "long", score: 5 });
+    expect(workingNow([one, two], "short", NOW).map((w) => w.id)).toEqual(["s"]);
+  });
+  it("files game creators under the owner's spelling, the owner's games first", async () => {
+    const { gameFolds } = await import("../src/lib/creators.ts");
+    const folds = gameFolds([
+      creator({ id: "UC1", creator_game: "elden ring" }), creator({ id: "UC2", creator_game: "Valheim" }),
+      creator({ id: "UC3", creator_game: "Elden Ring " }), creator({ id: "UC4", creator_game: "Cuphead" }), creator({ id: "UC5" }),
+    ], ["Elden Ring", "Poppy Playtime"]);
+    expect(folds.map((f) => f.game)).toEqual(["Elden Ring", "Cuphead", "Valheim"]);
+    expect(folds[0].creators.map((c) => c.id)).toEqual(["UC1", "UC3"]);
+  });
+  it("lists the latest uploads with no score when there is no usual yet", async () => {
+    const { latestUploads } = await import("../src/lib/creators.ts");
+    expect(latestUploads(creator({ recent_long: [up("a", 10, 2)] }), "long")[0].score).toBe(0);
+    expect(latestUploads(creator({ typical_long: 10, recent_long: [up("a", 25, 2)] }), "long")[0].score).toBe(2.5);
   });
 });
