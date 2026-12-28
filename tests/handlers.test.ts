@@ -858,6 +858,28 @@ describe.skipIf(!dbUrl)("yt-api against a local database", () => {
     expect(hidden.data.channels[0]).toMatchObject({ subscribers: null, subscribers_hidden: true });
   });
 
+  it("keeps each creator's group and lets only the owner move them", async () => {
+    const id = "UCgroupgroupgroupgroup01";
+    await sql`insert into public.yt_research_channels (id, title, watched, watched_at) values (${id}, 'Group test', true, now())`;
+    const asUser = (user: string, game: string) => sql.begin(async (tx: any) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: user, role: "authenticated" })}, true)`;
+      await tx`select public.yt_creator_group(${id}, ${game})`;
+    });
+    await asUser(OWNER, " Valheim ");
+    expect((await sql`select creator_game from public.yt_research_channels where id = ${id}`)[0].creator_game).toBe("Valheim");
+    await asUser(OWNER, "  ");
+    expect((await sql`select creator_game from public.yt_research_channels where id = ${id}`)[0].creator_game).toBeNull();
+    await expect(asUser(STRANGER, "Cuphead")).rejects.toThrow(/not allowed/);
+    await expect(sql`insert into public.yt_creator_videos (id, channel_id, idea) values ('vidtoolong1', ${id}, ${"x".repeat(121)})`).rejects.toThrow();
+    await sql`insert into public.yt_creator_videos (id, channel_id, game, idea) values ('vidfine0001', ${id}, 'Valheim', 'Beat it with only a club')`;
+    const [context] = await sql.begin(async (tx: any) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: OWNER, role: "authenticated" })}, true)`;
+      return tx`select public.yt_claude_context() as c`;
+    });
+    expect(JSON.stringify(context.c)).toContain("creator_game");
+    await sql`update public.yt_research_channels set watched = false where id = ${id}`;
+  });
+
   it("refreshes stale watched channels during a sync", async () => {
     const [{ id }] = await sql`
       update public.yt_research_channels set baseline_long_at = now() - interval '2 days', typical_long = -1

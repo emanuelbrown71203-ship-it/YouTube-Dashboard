@@ -221,6 +221,30 @@ export type Database = {
         };
         Relationships: [];
       };
+      yt_creator_videos: {
+        Row: {
+          id: string;
+          channel_id: string;
+          game: string | null;
+          idea: string | null;
+          read_at: string;
+        };
+        Insert: {
+          id: string;
+          channel_id: string;
+          game?: string | null;
+          idea?: string | null;
+          read_at?: string;
+        };
+        Update: {
+          id?: string;
+          channel_id?: string;
+          game?: string | null;
+          idea?: string | null;
+          read_at?: string;
+        };
+        Relationships: [];
+      };
       yt_drafts: {
         Row: {
           id: string;
@@ -825,6 +849,7 @@ export type Database = {
           stats_at: string | null;
           created_at: string;
           updated_at: string;
+          creator_game: string | null;
         };
         Insert: {
           id: string;
@@ -850,6 +875,7 @@ export type Database = {
           stats_at?: string | null;
           created_at?: string;
           updated_at?: string;
+          creator_game?: string | null;
         };
         Update: {
           id?: string;
@@ -875,6 +901,7 @@ export type Database = {
           stats_at?: string | null;
           created_at?: string;
           updated_at?: string;
+          creator_game?: string | null;
         };
         Relationships: [];
       };
@@ -1543,6 +1570,10 @@ export type Database = {
       yt_create_access_code: {
         Args: { p_note?: string | null; p_ttl?: string };
         Returns: string;
+      };
+      yt_creator_group: {
+        Args: { p_channel_id: string; p_game: string };
+        Returns: undefined;
       };
       yt_is_owner: {
         Args: Record<PropertyKey, never>;
