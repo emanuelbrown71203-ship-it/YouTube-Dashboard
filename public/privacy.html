@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+    <title>Privacy: YouTube Dashboard</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; background: #f3f5f8; color: #0e1420; font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+      main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1 { font-size: 28px; line-height: 1.2; margin: 0 0 16px; }
+      h2 { font-size: 19px; margin: 28px 0 6px; }
+      p { margin: 0 0 10px; }
+      ul { margin: 0 0 10px; padding-left: 22px; }
+      li { margin-bottom: 6px; }
+      a { color: #1c5cab; }
+      nav { margin-top: 36px; padding-top: 16px; border-top: 1px solid #cdd4de; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+      nav a { padding: 6px 0; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #10151c; color: #eef1f5; }
+        a { color: #86b6ef; }
+        nav { border-color: #36414f; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy</h1>
+      <p>YouTube Dashboard is a private tool used by one person, the owner of the channel it shows. Last updated December 28, 2026.</p>
+      <h2>What it reads from Google</h2>
+      <p>Only what the owner allows when they sign in:</p>
+      <ul>
+        <li>The channel's details, videos and YouTube stats.</li>
+        <li>Estimated earnings, if that box is ticked.</li>
+        <li>Comments on the channel's videos, with the name shown on each, if that box is ticked.</li>
+        <li>Google Docs the dashboard made itself, if that box is ticked. It cannot see any other file.</li>
+      </ul>
+      <p>It never posts, edits or removes anything on YouTube.</p>
+      <h2>What it uses this for</h2>
+      <p>To show the owner their own numbers and help them plan videos. Nothing is sold, and nothing is used for ads.</p>
+      <h2>Where it is kept</h2>
+      <p>In a private database hosted by Supabase that only the owner's own signed-in devices can read. The key that keeps Google connected stays on the server and is never sent to a browser.</p>
+      <h2>Who else sees it</h2>
+      <p>If the owner turns on the AI helpers or connects their Claude app, the text they need (such as video titles, stats, comments and notes) and the thumbnails being scored are sent to Anthropic's Claude so it can answer. Notes for a video editor go into a Google Doc only when the owner sends them. Nobody else is given this information, apart from the companies that host the dashboard.</p>
+      <h2>How to stop it or remove it</h2>
+      <ul>
+        <li>Disconnect in the dashboard's Settings. The Google key is deleted and updates stop.</li>
+        <li>Or remove the app from <a href="https://myaccount.google.com/permissions">your Google Account's permissions</a>.</li>
+        <li>To have stored information deleted, write to the support email shown on the Google sign-in screen.</li>
+      </ul>
+      <h2>YouTube and Google</h2>
+      <p>The dashboard uses YouTube's API Services. <a href="https://www.youtube.com/t/terms">YouTube's Terms of Service</a> and <a href="https://policies.google.com/privacy">Google's Privacy Policy</a> apply to that information too.</p>
+      <nav>
+        <a href="/about.html">About</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/terms.html">Terms</a>
+        <a href="/">Open the dashboard</a>
+      </nav>
+    </main>
+  </body>
+</html>
