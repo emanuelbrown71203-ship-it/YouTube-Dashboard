@@ -34,7 +34,7 @@ research and the last sync. Every table and view has a comment explaining it;
 | `yt_video_analytics_daily` | Day-by-day numbers for uploads in their first weeks. |
 | `yt_reports` | Latest 28-day breakdowns as JSON: traffic sources, countries, age and gender, devices, top videos. |
 | `yt_v_my_formats` | Usual views and upload pace per format. |
-| `yt_v_ideas` | The ideas board (ideas in the bin, and suggestions still waiting in the Suggested tab, are left out). |
+| `yt_v_ideas` | The ideas board (ideas in the bin, and suggestions still waiting on the Suggested page, are left out). |
 | `yt_research_videos`, `yt_keywords`, `yt_research_channels`, `yt_research_runs` | Outliers found, phrases scored, channels watched, and every research run with what it returned. |
 | `yt_sync_runs` | Sync history. Check the newest row before trusting freshness. |
 | `yt_goals`, `yt_tests`, `yt_video_changes` | The owner's goals (each with a `plan`: steps as checkboxes), their title and thumbnail tests (what they changed, what they expected, how it went), and every title or thumbnail change the sync noticed. |
@@ -50,7 +50,7 @@ research and the last sync. Every table and view has a comment explaining it;
 | `yt_editor_docs` | The Google Doc each video's notes for the editor went into (`idea_id`, `doc_id`, `doc_url`, `pushed_at`). Written only by the server. |
 | `yt_swings` | Daily idea swings done (`day` = the owner's own date, `kind` = full, segment, short or upgrade, `idea_id` = the idea it wrote or upgraded, `levers` ticked on an upgrade, and on an upgrade `before_title` and `before_topic`: the title and game before, when they changed). Ideas a swing wrote have `source = 'swing'`. |
 | `yt_drafts` | Claude's drafts, kept apart from the owner's own writing: what the script starter, the intro maker (three intros in `meta.intros`), the title helper, "Draft a plan", a kept suggestion or Claude (through the connector) wrote for an idea (`idea_id`) or a goal (`goal_id`). `part` = `hook`, `concept`, `outline`, `titles` (one per line), `thumbnail`, `notes` or `plan`; `made_by` says which helper; the newest of each part is shown. The idea's or goal's own fields hold only what the owner wrote or took. |
-| `yt_rhythm` | The owner's upload rhythm: one target per format (`long`, `short`, `live`), "post at least every `every_days` days". `active = false` switches one off. Home shows the days since the last upload of that format against it. |
+| `yt_rhythm` | The owner's upload rhythm: one target per format (`long`, `short`, `live`), "post at least every `every_days` days". `active = false` switches one off. Today shows the days since the last upload of that format against it. |
 
 `yt_v_videos` also carries `topic` (the game), `estimated_revenue`, `feeders`
 (which videos sent viewers to a long video) and `engaged_views` (lifetime, from
@@ -96,7 +96,7 @@ free and the owner has said to use them whenever a score needs them.
   Always set it; the board groups by it.
   The owner writes an idea most days, so a new idea is only an idea and sits
   under its game. Set `picked_at = now()` only when they say they have
-  decided to make it: that puts it on the production board (Group by Stage),
+  decided to make it: that puts it on the production board (the Board's By stage),
   where `status` says how far along it is (`idea` = picked, not started).
   Never set `status` past `idea` without `picked_at`.
   **Anything you write for an idea goes in `yt_drafts`, not in the idea.**
@@ -108,7 +108,7 @@ free and the owner has said to use them whenever a score needs them.
   it and then build my own"), and your text stacked on theirs was confusing.
   Write into the idea's own fields only words the owner gave you to save.
   Rows with `in_suggested = true` are suggestions the dashboard wrote that
-  wait in the Suggested tab; they are not the owner's ideas until kept
+  wait on the Suggested page; they are not the owner's ideas until kept
   (`in_suggested = false`). `suggestion` says why each was suggested.
 - **Save a template for them**: insert into `public.yt_templates` (`kind`:
   `title` | `thumbnail` | `intro` | `other`, `name`, `body`).
@@ -216,13 +216,13 @@ free and the owner has said to use them whenever a score needs them.
   small part of the score.
   The owner never has to search for a score to work: when a game with open
   ideas has no breakout search newer than 14 days, the dashboard runs one
-  itself (`coverGames` in `research.ts`; the Ideas page asks for it through
+  itself (`coverGames` in `research.ts`; the Board asks for it through
   `/research` action `cover`, and `/sync/extras` does two more after each
   sync), and every idea filed under a game gets its own check the same way
-  (`/sync/extras` does up to four a turn; opening the Ideas page starts a
+  (`/sync/extras` does up to four a turn; opening the Board starts a
   pass through `/ideas/check`). These spend the day's free lookups like any
   search, up to the same ceiling, and are stored with `params.auto = true`.
-- Suggested ideas (Ideas, Suggested tab; `ideas.ts`, `src/pages/Suggested.tsx`):
+- Suggested ideas (Make → Board → "New from Claude", `#/ideas/suggested`; `ideas.ts`, `src/pages/Suggested.tsx`):
   the dashboard writes ideas itself, as idea rows with `in_suggested = true`,
   so each gets the same YouTube check and scores as any idea before the
   owner sees it. A batch of 10 (8 long-form, 2 Shorts) comes every 7 days
@@ -260,7 +260,7 @@ free and the owner has said to use them whenever a score needs them.
   own title template gives (`lengthRule` in `src/lib/emotions.ts`).
 - Goals carry a plan (`yt_goals.plan`): steps the owner ticks off, counted by
   `planStatus` in `src/lib/growth.ts`. A goal row shows "Next step" and how
-  many steps are done (on Home only that line, never the whole plan); a goal
+  many steps are done (on Today only that line, never the whole plan); a goal
   of their own, with no number to reach, shows its steps as its progress bar.
   "Draft a plan" in the goal editor (`/ai/plan`, `draftGoalPlan` in
   `growth.ts`) writes a plan from the channel's numbers, one kind of video
@@ -326,7 +326,7 @@ free and the owner has said to use them whenever a score needs them.
   scored so the editor says when it changed since. When the owner asks you
   to rate a title, intro, script or thumbnail, use the same parts and
   weights, and say they are estimates.
-- The notebook (Ideas, the first tab at `#/ideas`; the board moved to
+- The notebook (Make, the first tab at `#/ideas`; the board moved to
   `#/ideas/board`, and `#/ideas/notebook` still lands here;
   `src/pages/Notebook.tsx`, `src/lib/notebook.ts`): everything the owner
   wrote, one page at a time on a sheet of paper (a margin line and punched
@@ -372,7 +372,7 @@ free and the owner has said to use them whenever a score needs them.
   the full editor" keeps priority, made for, search phrase, the upload link
   and the bin. The owner asked for "everything its own piece of paper" and
   "my plan for each video at the beginning".
-- Daily idea swings (Ideas → Daily swings; `src/pages/Swings.tsx`,
+- Daily idea swings (Make → Swings; `src/pages/Swings.tsx`,
   `src/lib/swings.ts`): the owner's 15-minute routine, read from their own
   active template with "swing" in its name (`parseSwings`: each heading's
   minutes and points, and the score levers), so what they change there the
@@ -410,7 +410,7 @@ free and the owner has said to use them whenever a score needs them.
   timer began are kept in that browser for the day, so leaving mid-swing
   loses nothing. Each swing done is a `yt_swings` row, so "2 of 4 today"
   and "days in a row" are the same on every device.
-- Notes for the editor (idea editor → For my editor; Ideas → For my editor;
+- Notes for the editor (idea editor → For my editor, the notebook's For my editor page, and `#/ideas/editor`;
   `src/pages/EditorNotes.tsx`, `src/lib/markers.ts`): the owner leaves
   markers with comments on a cut in Premiere, exports them (Markers panel,
   File, Export, Markers) and brings the file in on the video's idea. It is
@@ -461,14 +461,25 @@ free and the owner has said to use them whenever a score needs them.
   one allowed bridge is a hint, said as a hint: a Short that beat the other
   Shorts suggests the idea could carry a long video (`shortsWorthAVideo`).
   The same goes when answering the owner's questions from the data.
-- **Sections** (`NAV` in `src/App.tsx`): Home, Videos (all videos, title
-  and thumbnail tests), Ideas (notebook, board, daily swings, suggested, planner, for my editor), Research (outliers,
-  thumbnails, search phrases, channels), Stats (charts,
-  monthly recap, by game, Shorts to long), Goals, Comments, Playbook
-  (templates, lines to remember, my scripts), Settings. A phone shows the first four
-  and a More menu. Put a new page in the section it belongs to; when it
-  fits none of them, give it a section of its own. Never tuck it under
-  whichever section is handy.
+- **Sections** (`NAV`, `DOCK` and the tab lists in `src/lib/sections.ts`):
+  Today (`#/`), Make (`#/ideas`: Notebook, Board, Swings), Channel
+  (`#/channel`: Videos, Charts, Recap, By game), then Research (outliers,
+  thumbnails, search phrases, channels), Playbook (templates, lines to
+  remember, my scripts), Goals, Comments and Settings. A phone's bar shows
+  Today, Make, Channel and More, which holds the rest. The owner asked for a
+  revamp once the tabs piled up (the Ideas tabs wrapped onto two lines), so
+  a page used now and then folds into the place it belongs instead of
+  getting a tab: Claude's suggestions are one "New from Claude" line on the
+  Board (`#/ideas/suggested`), the upload planner is the Board's "By date"
+  grouping, Shorts to long is a fold under By game, a video's title and
+  thumbnail tests sit in its details (the full list at `#/channel/tests`),
+  and notes for the editor live on each video's notebook page
+  (`#/ideas/editor` still opens). Every old address lands on its new page
+  with its parameters kept (`redirectFor`: `#/videos?v=<id>` opens that
+  video under Channel); a link that moves gets an entry there. Tabs fit on
+  one line on a phone. Put a new page in the place it belongs; when it fits
+  none of them, give it a section of its own. Never tuck it under whichever
+  section is handy.
 - **Claude never writes in the owner's boxes.** Everything an AI helper or
   Claude writes for an idea or a goal (the script starter, the intro maker, the title helper,
   "Draft a plan", a kept suggestion's pitch and titles, the connector) is
@@ -489,7 +500,7 @@ free and the owner has said to use them whenever a score needs them.
   "Things to try") are Claude's too and stay inside the score.
 - **Show what's next, fold the rest.** The owner has ADHD and said the app
   was "a bit much"; they asked it to "show me what's next". The first time
-  Home opens each day it shows only the daily check-in (`src/pages/CheckIn.tsx`,
+  Today opens each day it shows only the daily check-in (`src/pages/CheckIn.tsx`,
   `src/lib/checkin.ts`): first, when YouTube is not feeding the dashboard
   (the sign-in dropped, was never made, or no sync has worked for 36 hours),
   a red warning saying since when nothing has updated, with "Fix it in
@@ -504,20 +515,21 @@ free and the owner has said to use them whenever a score needs them.
   every device and every line once before any repeats; never invent or
   attribute a famous quote. "Start my day" folds it to one "Today's
   check-in" line for the rest of the day (remembered in that browser), and
-  Home goes on as below. The owner asked for "a daily startup at the
-  beginning of the day ... a daily check-in every day". Then Home is
-  "Making now" (`src/pages/MakingNow.tsx`): each video in production (picked,
-  not out yet), due soonest first, with ONE next step (`nextStep` in
+  Today goes on as below. The owner asked for "a daily startup at the
+  beginning of the day ... a daily check-in every day". Then Today is
+  "Making now" (`src/pages/MakingNow.tsx`): the video in production (picked,
+  not out yet) due soonest, with ONE next step (`nextStep` in
   `src/lib/nextStep.ts`: from its stage and what is written, the first
   unticked box on their own list when there is one) and one button ("Do it"
-  opens the idea editor on that part, or "Move to <stage>"). Under it, one
+  opens the idea editor on that part, or "Move to <stage>"); the other
+  videos being made wait under "Other videos (N)". Under it, one
   line for the daily idea swings until today's four are done, then one
   Find box (`src/pages/Find.tsx`: every word, across ideas, lines, templates,
   scripts and goals). Everything else (the new upload, follow-ups, the "This
   week" card, a saved line and a pinned comment, up to 2 goals, 3 latest
   uploads) sits in one closed "Everything else" fold, remembered per browser.
   Never say a thing twice, leave out a block with nothing in it, and put
-  charts and breakdowns in the Stats section (`#/stats`), not on Home. New
+  charts and breakdowns under Channel → Charts (`#/channel/charts`), not on Today. New
   things go behind a tap unless they are the next step.
 - Keep screens short on a phone. Detail that is not needed every time goes
   in a `Fold` (`src/components/ui.tsx`): a closed heading with a one-line
@@ -527,8 +539,9 @@ free and the owner has said to use them whenever a score needs them.
   next step under the stage, with "Go" opening that part (`Fold`'s
   `openSignal`). Score advice shows the one thing most missing and the
   biggest win, the rest under "Show N more"; Suggested shows the strongest 3
-  of the newest batch first. The Ideas board opens on a compact Making now,
-  then each game as one line until tapped (remembered per browser; adding an
+  of the newest batch first. The board opens on the "New from Claude" line
+  (when suggestions wait), a compact Making now, then each game as one line
+  until tapped (remembered per browser; adding an
   idea opens its game), and never makes the owner clear old ideas
   (`src/lib/ideaOrder.ts`): games keep their order (most ideas first), and
   an open game shows its 5 newest ideas, with older ones folded under "Show
