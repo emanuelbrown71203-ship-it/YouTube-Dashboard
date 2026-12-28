@@ -642,7 +642,7 @@ button.nav-link { border: 0; background: none; font-family: inherit; font-size: 
 .nav-more, .more-shade, .more-sheet { display: none; }
 @media (max-width: 860px) {
   .rail .nav-extra { display: none; }
-  .nav-more { display: flex; font-size: 11px; font-weight: 600; }
+  .rail .nav-more { display: flex; font-size: 11px; font-weight: 600; }
   .nav-more svg { stroke-width: 3; }
   .more-shade { display: block; position: fixed; inset: 0; z-index: 18; border: 0; background: rgba(8, 12, 20, 0.45); }
   .more-sheet {
@@ -1150,3 +1150,8 @@ button.nb-step { cursor: pointer; }
 .claude-tag { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-soft); color: var(--accent-strong); }
 
 .claude-line { margin: 0 0 14px; }
+/* The board's four dropdowns sit two by two on a phone, not one per row. */
+@media (max-width: 560px) {
+  .idea-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .idea-toolbar .select { max-width: none; width: 100%; }
+}

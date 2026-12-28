@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PullToRefresh } from "./components/pull.tsx";
-import { Fold, Icon, Loading, useToast } from "./components/ui.tsx";
+import { Icon, Loading, useToast } from "./components/ui.tsx";
 import { ensureSession, finishGoogleSignIn, whoami } from "./lib/api.ts";
 import { keys, useChannel, useSyncRuns } from "./lib/hooks.ts";
 import { navigate, useRoute } from "./lib/router.ts";
-import { Comments, Funnel, Games, Goals, Recap, Tabs, Tests } from "./pages/Growth.tsx";
+import { Comments, Games, Goals, Recap, ShortsToLong, Tabs, Tests } from "./pages/Growth.tsx";
 import { CHANNEL_TABS, DOCK, MAKE_TABS, NAV, PLAYBOOK_TABS, redirectFor } from "./lib/sections.ts";
 import { Ideas } from "./pages/Ideas.tsx";
 import { Notes } from "./pages/Notes.tsx";
@@ -186,7 +186,7 @@ function Shell(props: { google: GoogleResult | null; clearGoogle: () => void; on
                 : sub === "games" ? (
                   <>
                     <Games />
-                    <Fold title="Shorts to long" summary="Views your Shorts sent on to your long videos" open={route.query.get("open") === "funnel"}><Funnel /></Fold>
+                    <ShortsToLong open={route.query.get("open") === "funnel"} />
                   </>
                 )
                 : <Tests />}

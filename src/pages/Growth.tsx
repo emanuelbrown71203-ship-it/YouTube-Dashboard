@@ -3,7 +3,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { RhythmSettings } from "./Rhythm.tsx";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ClaudeDraft, DraftsProvider, keepPendingDrafts, useDraftScope } from "../components/drafts.tsx";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Loading, Segmented, Thumb, useToast } from "../components/ui.tsx";
@@ -356,6 +356,19 @@ export function Tests() {
         />
       ) : null}
     </>
+  );
+}
+
+/** Shorts to long, folded under By game; an old link to it opens the fold and scrolls to it. */
+export function ShortsToLong({ open }: { open: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView({ block: "start" });
+  }, [open]);
+  return (
+    <div ref={box} style={{ scrollMarginTop: 12 }}>
+      <Fold title="Shorts to long" summary="Views your Shorts sent on to your long videos" open={open}><Funnel /></Fold>
+    </div>
   );
 }
 
