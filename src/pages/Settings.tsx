@@ -308,7 +308,15 @@ function ConnectSteps({ clientId, onSaved, onCancel }: { clientId: string | null
               Open <a href="https://console.cloud.google.com/auth/overview" {...out}>Google Auth Platform</a> and press Get started. Give it any app name, pick your email, choose External, and finish.
             </p>
             <p className="soft">
-              Then open <a href="https://console.cloud.google.com/auth/audience" {...out}>Audience</a> and press Publish app. Without this, Google signs you out every seven days.
+              Then open <a href="https://console.cloud.google.com/auth/branding" {...out}>Branding</a>. Under Authorized domains, press Add domain and paste this:
+            </p>
+            <CopyLine value={window.location.hostname} />
+            <p className="soft">On the same page, paste these in as the home page, the privacy policy and the terms of service, then press Save:</p>
+            <div className="stack" style={{ gap: 8, marginBottom: 10 }}>
+              {["about", "privacy", "terms"].map((page) => <CopyLine key={page} value={`${window.location.origin}/${page}.html`} />)}
+            </div>
+            <p className="soft">
+              Last, open <a href="https://console.cloud.google.com/auth/audience" {...out}>Audience</a> and press Publish app. Without this, Google only lets in people on its tester list, and signs them out every seven days.
             </p>
           </div>
         </li>

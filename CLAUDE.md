@@ -470,6 +470,12 @@ free and the owner has said to use them whenever a score needs them.
   `yt_research_videos.category` keeps the category, and outside the
   owner's games only `category = '20'` is shown. A pasted link goes
   through `/research` action `video_lookup`. Shorts are left out on purpose.
+- `public/about.html`, `privacy.html` and `terms.html`: plain public pages, there
+  because Google keeps "Publish app" greyed out until the Branding page has a
+  home page and a privacy policy on an authorized domain. While the Google app
+  is in "Testing", only listed testers get in and each sign-in lasts seven days
+  (that is what dropped YouTube on 2026-11-30). When the dashboard starts
+  reading, keeping or sending something new, change the privacy page with it.
 - `dev/`: a local stand-in for the hosted backend (`server.ts`), a made-up
   YouTube (`mock-youtube.ts`) and a database reset script.
 
