@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { googleMessage } from "../src/lib/googleSignIn.ts";
 import { ago, compact, day, duration, hours, multiple, percentChange } from "../src/lib/format.ts";
 import { claudeLine, splitByBatch } from "../src/lib/suggestions.ts";
 import { lengthRule } from "../src/lib/emotions.ts";
@@ -1334,5 +1335,25 @@ describe("A creator's newest uploads", () => {
     const [young, older] = latestUploads(c, "long");
     expect(young.score).toBe(0);
     expect(older.score).toBe(0.5);
+  });
+});
+
+describe("What the dashboard says when Google sign-in comes back", () => {
+  it("names the problem when the account has no channel, and says what to pick instead", () => {
+    const said = googleMessage({ kind: "nochannel" }) ?? "";
+    expect(said).toContain("no YouTube channel");
+    expect(said).toContain("YouTube Studio");
+    expect(said).not.toContain("did not finish");
+  });
+  it("names the other channel when the wrong one was picked", () => {
+    expect(googleMessage({ kind: "wrong", name: "Some Channel" })).toContain("Some Channel");
+  });
+  it("passes on the reason Google gave, and only without one says it did not finish", () => {
+    expect(googleMessage({ kind: "error", message: "Google sent no sign-in code." })).toBe("Google sent no sign-in code.");
+    expect(googleMessage({ kind: "error" })).toBe("Google sign-in did not finish. Try again.");
+  });
+  it("says nothing when it worked", () => {
+    expect(googleMessage({ kind: "connected" })).toBeNull();
+    expect(googleMessage(null)).toBeNull();
   });
 });

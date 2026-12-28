@@ -4,6 +4,7 @@ import { useResumeUnsaved } from "./components/autosave.tsx";
 import { PullToRefresh } from "./components/pull.tsx";
 import { Icon, Loading, useToast } from "./components/ui.tsx";
 import { ensureSession, finishGoogleSignIn, whoami } from "./lib/api.ts";
+import { type GoogleResult, googleMessage } from "./lib/googleSignIn.ts";
 import { keys, useChannel, useSyncRuns } from "./lib/hooks.ts";
 import { navigate, useRoute } from "./lib/router.ts";
 import { Comments, Games, Goals, Recap, ShortsToLong, Tabs, Tests } from "./pages/Growth.tsx";
@@ -18,7 +19,7 @@ import { Overview } from "./pages/Overview.tsx";
 import { Research } from "./pages/Research.tsx";
 import { Settings } from "./pages/Settings.tsx";
 import { Suggested } from "./pages/Suggested.tsx";
-import { type GoogleResult, SignIn } from "./pages/SignIn.tsx";
+import { SignIn } from "./pages/SignIn.tsx";
 import { Templates } from "./pages/Templates.tsx";
 import { Videos } from "./pages/Videos.tsx";
 import { FindBox } from "./pages/Find.tsx";
@@ -106,12 +107,8 @@ function Shell(props: { google: GoogleResult | null; clearGoogle: () => void; on
       toast("YouTube is connected. Your numbers are loading.");
       setWatchUntil(Date.now() + 90_000);
       void queryClient.invalidateQueries();
-    } else if (google.kind === "wrong") {
-      toast(`That Google account runs "${google.name ?? "another channel"}", not this one. Nothing was changed.`, { error: true });
-    } else if (google.kind === "scopes") {
-      toast("Google needs both YouTube boxes ticked. Connect again and leave them on.", { error: true });
     } else if (google.kind !== "denied") {
-      toast(google.message ?? "Google sign-in did not finish. Try again.", { error: true });
+      toast(googleMessage(google) ?? "", { error: true });
     }
     clearGoogle();
   }, [google, clearGoogle, toast, queryClient]);

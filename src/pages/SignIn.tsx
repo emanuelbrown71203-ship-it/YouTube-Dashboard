@@ -2,24 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Loading } from "../components/ui.tsx";
 import { publicStatus, redeemCode, startGoogleSignIn } from "../lib/api.ts";
-
-export interface GoogleResult {
-  kind: string;
-  name?: string;
-  message?: string;
-}
-
-function googleMessage(result: GoogleResult | null): string | null {
-  if (!result) return null;
-  switch (result.kind) {
-    case "wrong": return `That Google account runs "${result.name ?? "a different channel"}", not the channel this dashboard is for. Sign in with the account you use for YouTube Studio.`;
-    case "denied": return "Google sign-in was cancelled.";
-    case "scopes": return "Google needs both YouTube boxes ticked to read your stats. Sign in again and leave them on.";
-    case "nochannel": return "That Google account has no YouTube channel.";
-    case "connected": return null;
-    default: return result.message ?? "Google sign-in did not finish. Try again.";
-  }
-}
+import { type GoogleResult, googleMessage } from "../lib/googleSignIn.ts";
 
 export function SignIn({ result, onSignedIn }: { result: GoogleResult | null; onSignedIn: () => void }) {
   const status = useQuery({ queryKey: ["public-status"], queryFn: publicStatus });
