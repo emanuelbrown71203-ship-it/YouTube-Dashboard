@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { GoalsStrip, KindWords, RunBand, STATS_TABS, Tabs } from "./Growth.tsx";
+import { GoalsStrip, KindWords, RunBand, Tabs } from "./Growth.tsx";
+import { CHANNEL_TABS } from "../lib/sections.ts";
 import { FrontLines } from "./Notes.tsx";
 import { NewUpload, WeekCard } from "./Pulse.tsx";
 import { FollowUpsWaiting } from "./Suggested.tsx";
@@ -107,10 +108,10 @@ export function Overview({ view }: { view: "home" | "stats" }) {
   return (
     <>
       <div className="page-head">
-        <h1>{home ? "Home" : "Stats"}</h1>
+        <h1>{home ? "Today" : "Channel"}</h1>
         {home ? null : <Segmented label="Time range" value={range} options={RANGES} onChange={setRange} />}
       </div>
-      {home ? null : <Tabs label="Stats" base="/stats" current="" tabs={STATS_TABS} />}
+      {home ? null : <Tabs label="Channel" base="/channel" current="charts" tabs={CHANNEL_TABS} />}
       {home ? <><CheckInLine onOpen={() => { checkin.reopen(); window.scrollTo(0, 0); }} /><RunBand /><MakingNow where="home" /><SwingsLine /><div style={{ marginBottom: 18 }}><FindBox /></div></> : null}
 
       {connection.data?.connection_error ? (
@@ -153,12 +154,12 @@ export function Overview({ view }: { view: "home" | "stats" }) {
           <section className="section">
           <div className="section-head">
             <h2>Latest uploads</h2>
-            <a href="#/videos">All videos</a>
+            <a href="#/channel">All videos</a>
           </div>
           <div className="panel">
             {latest.length === 0 ? <div className="empty"><h3>No uploads stored yet</h3><p>They appear after the first sync.</p></div> : null}
             {latest.map((v) => (
-              <a key={v.id} className="item" href={`#/videos?v=${v.id}`}>
+              <a key={v.id} className="item" href={`#/channel?v=${v.id}`}>
                 <Thumb src={v.thumbnail_url} seconds={v.duration_s} small short={v.content_type === "short"} />
                 <span className="grow">
                   <span className="title clip2">{v.title}</span>

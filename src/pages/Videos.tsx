@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { setVideoTopic, useReach } from "../lib/growth.ts";
 import { First48 } from "./Pulse.tsx";
-import { Tabs, VIDEO_TABS } from "./Growth.tsx";
+import { Tabs } from "./Growth.tsx";
+import { CHANNEL_TABS } from "../lib/sections.ts";
 import { useMemo, useState } from "react";
 import { BarList } from "../components/Timeline.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Icon, Loading, Mult, Thumb, useToast } from "../components/ui.tsx";
@@ -94,12 +95,12 @@ export function Videos() {
   return (
     <>
       <div className="page-head">
-        <h1>Videos</h1>
+        <h1>Channel</h1>
         <span className="soft">
           {complete ? count(all.length, "upload") : `${whole(all.length)} of ${whole(channel.data?.videos ?? 0)} uploads stored`}
         </span>
       </div>
-      <Tabs label="Videos" base="/videos" current="" tabs={VIDEO_TABS} />
+      <Tabs label="Channel" base="/channel" current="" tabs={CHANNEL_TABS} />
 
       {!complete && all.length ? (
         <div className="notice">
@@ -174,12 +175,12 @@ export function Videos() {
                 {rows.slice(0, shown).map((v) => {
                   const checks = audit.get(v.id) ?? [];
                   return (
-                    <tr key={v.id} className="clickable" onClick={() => navigate(`/videos?v=${v.id}`)}>
+                    <tr key={v.id} className="clickable" onClick={() => navigate(`/channel?v=${v.id}`)}>
                       <td>
                         <div className="row" style={{ alignItems: "flex-start", gap: 12 }}>
                           <Thumb src={v.thumbnail_url} seconds={v.duration_s} small short={v.content_type === "short"} />
                           <div className="grow">
-                            <button type="button" className="th-sort clip2" style={{ fontWeight: 600, color: "var(--ink)", textAlign: "left", lineHeight: 1.3 }} onClick={(e) => { e.stopPropagation(); navigate(`/videos?v=${v.id}`); }}>
+                            <button type="button" className="th-sort clip2" style={{ fontWeight: 600, color: "var(--ink)", textAlign: "left", lineHeight: 1.3 }} onClick={(e) => { e.stopPropagation(); navigate(`/channel?v=${v.id}`); }}>
                               {v.title}
                             </button>
                             <div className="row-wrap small muted" style={{ marginTop: 4 }}>
@@ -219,7 +220,7 @@ export function Videos() {
         </div>
       ) : null}
 
-      {open ? <VideoDetail video={open} checks={audit.get(open.id) ?? []} complete={complete} onClose={() => navigate("/videos")} /> : null}
+      {open ? <VideoDetail video={open} checks={audit.get(open.id) ?? []} complete={complete} onClose={() => navigate("/channel")} /> : null}
     </>
   );
 }
@@ -314,7 +315,7 @@ function VideoDetail({ video: v, checks, complete, onClose }: { video: Video; ch
           <input className="input" value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={80} placeholder="Elden Ring" />
         </label>
         <button type="submit" className="btn" disabled={topic.trim() === (v.topic ?? "")}>Save</button>
-        <a className="btn btn-quiet" href="#/videos/tests">Tests</a>
+        <a className="btn btn-quiet" href="#/channel/tests">Tests</a>
       </form>
 
       {complete && v.vs_typical !== null && v.typical_views !== null ? (

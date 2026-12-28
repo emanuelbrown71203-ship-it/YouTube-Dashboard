@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { IDEA_TABS, Tabs } from "./Growth.tsx";
+import { Tabs } from "./Growth.tsx";
+import { MAKE_TABS } from "../lib/sections.ts";
 import { ScoreChips, ScorePanel, TitleHelper, useAutoResearch, useCovered, useDraftScores, useFound, useIdeaChecking, useIdeaScores } from "./Pulse.tsx";
 import { IntroMaker } from "./IntroMaker.tsx";
 import { IntroScore } from "./IntroScore.tsx";
@@ -257,8 +258,8 @@ export function Ideas() {
 
   return (
     <>
-      <div className="page-head"><h1>Ideas</h1></div>
-      <Tabs label="Ideas" base="/ideas" current="board" tabs={IDEA_TABS} />
+      <div className="page-head"><h1>Make</h1></div>
+      <Tabs label="Make" base="/ideas" current="board" tabs={MAKE_TABS} />
       <MakingNow where="ideas" />
       <form className="quick-idea" onSubmit={add}>
         <div className="row" style={{ gap: 8 }}>
@@ -704,7 +705,7 @@ export function IdeaEditor(props: {
                 <option value="">Not linked</option>
                 {(videos.data ?? []).slice(0, 60).map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
               </select>
-              {form.video_id ? <small><a href={`#/videos?v=${form.video_id}`} onClick={(e) => { e.preventDefault(); if (!dirty || window.confirm("Leave without saving your changes?")) navigate(`/videos?v=${form.video_id}`); }}>See how it did</a></small> : null}
+              {form.video_id ? <small><a href={`#/channel?v=${form.video_id}`} onClick={(e) => { e.preventDefault(); if (!dirty || window.confirm("Leave without saving your changes?")) navigate(`/channel?v=${form.video_id}`); }}>See how it did</a></small> : null}
             </label>
           ) : null}
         </Fold>

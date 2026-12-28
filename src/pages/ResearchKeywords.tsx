@@ -252,7 +252,7 @@ function KeywordDetail(props: {
             <h3 style={{ marginBottom: 6 }}>Your uploads with this phrase in the title</h3>
             {mine.map((v) => (
               <div key={v.id} className="row between" style={{ padding: "5px 0", borderTop: "1px solid var(--line)" }}>
-                <a href={`#/videos?v=${v.id}`} className="clip">{v.title}</a>
+                <a href={`#/channel?v=${v.id}`} className="clip">{v.title}</a>
                 <span className="fig">{compact(v.views)}</span>
               </div>
             ))}

@@ -212,7 +212,7 @@ export function weekNote(input: {
   if (ahead) {
     lines.push({
       text: `"${ahead.title.replace(/\s*#\S+/g, "").trim()}" is running at ${ahead.vs_typical}x your usual ${KIND[ahead.content_type as "long" | "short"]}.`,
-      href: `#/videos?v=${ahead.id}`,
+      href: `#/channel?v=${ahead.id}`,
     });
   }
 

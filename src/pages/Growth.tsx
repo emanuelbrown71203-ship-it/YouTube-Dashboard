@@ -26,10 +26,6 @@ const message = (err: unknown) => (err instanceof Error ? err.message : "That di
 
 // Each section of the app and the pages inside it. A page lives in the section it belongs to; when a
 // new thing does not fit one of these, it gets a section of its own rather than a tab somewhere handy.
-export const STATS_TABS = [{ key: "", label: "Charts" }, { key: "recap", label: "Monthly recap" }, { key: "games", label: "By game" }, { key: "funnel", label: "Shorts to long" }];
-export const VIDEO_TABS = [{ key: "", label: "All videos" }, { key: "tests", label: "Title and thumbnail tests" }];
-export const IDEA_TABS = [{ key: "", label: "Notebook" }, { key: "board", label: "Board" }, { key: "swings", label: "Daily swings" }, { key: "suggested", label: "Suggested" }, { key: "planner", label: "Planner" }, { key: "editor", label: "For my editor" }];
-export const PLAYBOOK_TABS = [{ key: "", label: "Templates" }, { key: "lines", label: "Lines to remember" }, { key: "scripts", label: "My scripts" }];
 
 export function Tabs(props: { label: string; base: string; current: string; tabs: { key: string; label: string }[] }) {
   return (
@@ -60,7 +56,7 @@ function VideoLine({ video, children }: { video: Video; children?: ReactNode }) 
     <div className="row" style={{ alignItems: "flex-start", gap: 12, minWidth: 0 }}>
       <Thumb src={video.thumbnail_url} seconds={video.duration_s} small short={video.content_type === "short"} />
       <div className="grow" style={{ minWidth: 0 }}>
-        <a className="clip2" style={{ fontWeight: 600, color: "var(--ink)", lineHeight: 1.3, textDecoration: "none" }} href={`#/videos?v=${video.id}`}>{video.title}</a>
+        <a className="clip2" style={{ fontWeight: 600, color: "var(--ink)", lineHeight: 1.3, textDecoration: "none" }} href={`#/channel?v=${video.id}`}>{video.title}</a>
         <div className="row-wrap small muted" style={{ marginTop: 4 }}>{children}</div>
       </div>
     </div>
@@ -233,7 +229,7 @@ export function Funnel() {
                 </div>
                 <div className="small soft" style={{ paddingLeft: 4 }}>
                   {row.to.sort((a, b) => b.views - a.views).slice(0, 3).map((t) => (
-                    <div key={t.video.id} className="clip">to <a href={`#/videos?v=${t.video.id}`}>{t.video.title}</a> ({whole(t.views)})</div>
+                    <div key={t.video.id} className="clip">to <a href={`#/channel?v=${t.video.id}`}>{t.video.title}</a> ({whole(t.views)})</div>
                   ))}
                 </div>
               </div>
@@ -299,7 +295,7 @@ export function Tests() {
                   <div style={{ fontWeight: 600, lineHeight: 1.3 }}>{t.what}</div>
                   {t.why ? <div className="small soft" style={{ marginTop: 2 }}>Expected: {t.why}</div> : null}
                   <div className="small muted clip" style={{ marginTop: 4 }}>
-                    on {video ? <a href={`#/videos?v=${video.id}`}>{video.title}</a> : "a video that is no longer on the channel"}
+                    on {video ? <a href={`#/channel?v=${video.id}`}>{video.title}</a> : "a video that is no longer on the channel"}
                   </div>
                 </div>
                 <button type="button" className="btn btn-small" onClick={() => setEditing(t)}>Edit</button>
@@ -834,7 +830,7 @@ function CommentCard({ comment, video, actions }: { comment: Comment; video?: Vi
     <div className="item" style={{ flexDirection: "column", gap: 6 }}>
       <div style={{ lineHeight: 1.4, overflowWrap: "anywhere" }}>{comment.text.length > 320 ? `${comment.text.slice(0, 320)}...` : comment.text}</div>
       <div className="row-wrap between small muted" style={{ width: "100%" }}>
-        <span className="clip grow">{comment.author ?? "A viewer"}{comment.likes ? `, ${count(comment.likes, "like")}` : ""}{video ? <> on <a href={`#/videos?v=${video.id}`}>{video.title}</a></> : null}</span>
+        <span className="clip grow">{comment.author ?? "A viewer"}{comment.likes ? `, ${count(comment.likes, "like")}` : ""}{video ? <> on <a href={`#/channel?v=${video.id}`}>{video.title}</a></> : null}</span>
         {actions}
       </div>
     </div>
@@ -1031,7 +1027,7 @@ export function Planner() {
                 onClick={() => { if (d.date >= today) setPicking(d.date); }}
               >
                 <div className="planner-date">{Number(d.date.slice(8))}</div>
-                {d.uploads.map((v) => <a key={v.id} className={`planner-chip up ${v.content_type ?? ""}`} href={`#/videos?v=${v.id}`} onClick={(e) => e.stopPropagation()} title={v.title}>{v.title}</a>)}
+                {d.uploads.map((v) => <a key={v.id} className={`planner-chip up ${v.content_type ?? ""}`} href={`#/channel?v=${v.id}`} onClick={(e) => e.stopPropagation()} title={v.title}>{v.title}</a>)}
                 {d.streams ? <span className="planner-chip up live">{count(d.streams, "stream")}</span> : null}
                 {d.ideas.map((i) => <button key={i.id} type="button" className={`planner-chip ${i.format}`} title={i.title} onClick={(e) => { e.stopPropagation(); navigate(`/ideas?edit=${i.id}`); }}>{i.title}</button>)}
               </div>
@@ -1159,19 +1155,19 @@ export function Hub() {
   const ideaCount = (ideas.data ?? []).filter((i) => i.status !== "published").length;
   return (
     <nav className="hub" aria-label="Jump to">
-      <Tile href="#/stats/recap" hue="var(--s-short)" label="Monthly recap" figure={rec ? compact(rec.views) : "–"} line={rec ? `views in ${rec.label.split(" ")[0]}` : "No full month yet"}>
+      <Tile href="#/channel/recap" hue="var(--s-short)" label="Monthly recap" figure={rec ? compact(rec.views) : "–"} line={rec ? `views in ${rec.label.split(" ")[0]}` : "No full month yet"}>
         <Bars values={months.slice(0, 6).reverse().map((m) => (daily.data ?? []).filter((d) => d.date.startsWith(m)).reduce((t, d) => t + d.views, 0))} />
       </Tile>
       <Tile href="#/goals" hue="#c79a00" label="Goals" figure={nearest ? `${Math.round((nearest.p.share ?? 0) * 100)}%` : String(open.length)} line={nearest ? nearest.g.title : open.length ? count(open.length, "open goal") : "Set your first goal"}>
         {nearest ? <Ring share={nearest.p.share ?? 0} /> : null}
       </Tile>
-      <Tile href="#/stats/games" hue="var(--s-long)" label="By game" figure={games[0] ? percent(games[0].retention) : "–"} line={games[0] ? `${games[0].topic} holds viewers best` : "Sorted after the next sync"}>
+      <Tile href="#/channel/games" hue="var(--s-long)" label="By game" figure={games[0] ? percent(games[0].retention) : "–"} line={games[0] ? `${games[0].topic} holds viewers best` : "Sorted after the next sync"}>
         <Bars values={games.slice(0, 6).map((g) => g.retention ?? 0)} />
       </Tile>
-      <Tile href="#/stats/funnel" hue="var(--s-live)" label="Shorts to long" figure={funnel.measured ? compact(funnel.fromShorts) : "–"} line={funnel.measured ? "views sent on by your Shorts" : "Measured after the next sync"} />
-      <Tile href="#/videos/tests" hue="#8b5cf6" label="Tests" figure={String(running)} line={running === 1 ? "test running" : running ? "tests running" : "Log your next thumbnail change"} />
+      <Tile href="#/channel/games?open=funnel" hue="var(--s-live)" label="Shorts to long" figure={funnel.measured ? compact(funnel.fromShorts) : "–"} line={funnel.measured ? "views sent on by your Shorts" : "Measured after the next sync"} />
+      <Tile href="#/channel/tests" hue="#8b5cf6" label="Tests" figure={String(running)} line={running === 1 ? "test running" : running ? "tests running" : "Log your next thumbnail change"} />
       <Tile href="#/comments" hue="#e0528a" label="Comments" figure={kind ? whole(kind) : "–"} line={kind ? "kind comments lately" : "Switch comments on in Settings"} />
-      <Tile href="#/ideas/planner" hue="var(--s-short)" label="Planner" figure={planned?.target_date ? day(planned.target_date) : "–"} line={planned ? planned.title : "Nothing planned yet"} />
+      <Tile href="#/ideas/board?view=date" hue="var(--s-short)" label="Planner" figure={planned?.target_date ? day(planned.target_date) : "–"} line={planned ? planned.title : "Nothing planned yet"} />
       <Tile href="#/research" hue="var(--s-long)" label="Research" figure={String(ideaCount)} line={ideaCount === 1 ? "idea on your board. Find the next one" : "ideas on your board. Find the next one"} />
     </nav>
   );

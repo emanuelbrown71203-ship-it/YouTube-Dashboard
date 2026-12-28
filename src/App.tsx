@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PullToRefresh } from "./components/pull.tsx";
-import { Icon, Loading, useToast } from "./components/ui.tsx";
+import { Fold, Icon, Loading, useToast } from "./components/ui.tsx";
 import { ensureSession, finishGoogleSignIn, whoami } from "./lib/api.ts";
 import { keys, useChannel, useSyncRuns } from "./lib/hooks.ts";
 import { navigate, useRoute } from "./lib/router.ts";
-import { Comments, Funnel, Games, Goals, IDEA_TABS, Planner, PLAYBOOK_TABS, Recap, STATS_TABS, Tabs, Tests, VIDEO_TABS } from "./pages/Growth.tsx";
+import { Comments, Funnel, Games, Goals, Recap, Tabs, Tests } from "./pages/Growth.tsx";
+import { CHANNEL_TABS, DOCK, MAKE_TABS, NAV, PLAYBOOK_TABS, redirectFor } from "./lib/sections.ts";
 import { Ideas } from "./pages/Ideas.tsx";
 import { Notes } from "./pages/Notes.tsx";
 import { Scripts } from "./pages/Scripts.tsx";
@@ -20,27 +21,6 @@ import { Videos } from "./pages/Videos.tsx";
 import { FindBox } from "./pages/Find.tsx";
 import { DailySwings } from "./pages/Swings.tsx";
 import { Notebook } from "./pages/Notebook.tsx";
-
-// The sections, in the order they are listed. The first four sit in the phone's bottom bar; the rest
-// open from "More" there. On a wide screen all of them are in the side rail.
-const NAV = [
-  { path: "/", label: "Home", icon: "home" },
-  { path: "/videos", label: "Videos", icon: "videos" },
-  { path: "/ideas", label: "Ideas", icon: "ideas" },
-  { path: "/research", label: "Research", icon: "research" },
-  { path: "/stats", label: "Stats", icon: "overview" },
-  { path: "/goals", label: "Goals", icon: "goals" },
-  { path: "/comments", label: "Comments", icon: "comments" },
-  { path: "/playbook", label: "Playbook", icon: "playbook" },
-  { path: "/settings", label: "Settings", icon: "settings" },
-];
-const DOCK = 4;
-
-// Pages that moved when the sections were sorted out: old links still land in the right place.
-const MOVED: Record<string, string> = {
-  "recap": "/stats/recap", "notes": "/playbook/lines", "videos/games": "/stats/games", "videos/funnel": "/stats/funnel",
-  "ideas/templates": "/playbook", "ideas/notebook": "/ideas",
-};
 
 export function App() {
   const route = useRoute();
@@ -144,7 +124,8 @@ function Shell(props: { google: GoogleResult | null; clearGoogle: () => void; on
 
   const section = route.segments[0] ?? "";
   const sub = route.segments[1] ?? "";
-  const moved = MOVED[sub ? `${section}/${sub}` : section];
+  // Pages that moved when the sections were sorted out: old links land in the right place, query and all.
+  const moved = redirectFor(section, sub, route.query);
   useEffect(() => {
     if (moved) navigate(moved, true);
   }, [moved]);
@@ -195,55 +176,27 @@ function Shell(props: { google: GoogleResult | null; clearGoogle: () => void; on
       <main className="main">
         {moved ? null
           : section === "" ? <Overview view="home" />
-          : section === "stats" && sub === "" ? <Overview view="stats" />
-          : section === "stats" && ["recap", "games", "funnel"].includes(sub) ? (
+          : section === "channel" && sub === "" ? <Videos />
+          : section === "channel" && sub === "charts" ? <Overview view="stats" />
+          : section === "channel" && ["recap", "games", "tests"].includes(sub) ? (
             <>
-              <div className="page-head"><h1>Stats</h1></div>
-              <Tabs label="Stats" base="/stats" current={sub} tabs={STATS_TABS} />
-              {sub === "recap" ? <Recap /> : sub === "games" ? <Games /> : <Funnel />}
+              <div className="page-head"><h1>Channel</h1></div>
+              <Tabs label="Channel" base="/channel" current={sub} tabs={CHANNEL_TABS} />
+              {sub === "recap" ? <Recap />
+                : sub === "games" ? (
+                  <>
+                    <Games />
+                    <Fold title="Shorts to long" summary="Views your Shorts sent on to your long videos" open={route.query.get("open") === "funnel"}><Funnel /></Fold>
+                  </>
+                )
+                : <Tests />}
             </>
           )
-          : section === "videos" && sub === "tests" ? (
+          : section === "ideas" && ["", "swings", "suggested", "editor"].includes(sub) ? (
             <>
-              <div className="page-head"><h1>Videos</h1></div>
-              <Tabs label="Videos" base="/videos" current={sub} tabs={VIDEO_TABS} />
-              <Tests />
-            </>
-          )
-          : section === "videos" ? <Videos />
-          : section === "ideas" && sub === "" ? (
-            <>
-              <div className="page-head"><h1>Ideas</h1></div>
-              <Tabs label="Ideas" base="/ideas" current={sub} tabs={IDEA_TABS} />
-              <Notebook />
-            </>
-          )
-          : section === "ideas" && sub === "swings" ? (
-            <>
-              <div className="page-head"><h1>Ideas</h1></div>
-              <Tabs label="Ideas" base="/ideas" current={sub} tabs={IDEA_TABS} />
-              <DailySwings />
-            </>
-          )
-          : section === "ideas" && sub === "suggested" ? (
-            <>
-              <div className="page-head"><h1>Ideas</h1></div>
-              <Tabs label="Ideas" base="/ideas" current={sub} tabs={IDEA_TABS} />
-              <Suggested />
-            </>
-          )
-          : section === "ideas" && sub === "planner" ? (
-            <>
-              <div className="page-head"><h1>Ideas</h1></div>
-              <Tabs label="Ideas" base="/ideas" current={sub} tabs={IDEA_TABS} />
-              <Planner />
-            </>
-          )
-          : section === "ideas" && sub === "editor" ? (
-            <>
-              <div className="page-head"><h1>Ideas</h1></div>
-              <Tabs label="Ideas" base="/ideas" current={sub} tabs={IDEA_TABS} />
-              <EditorNotesPage />
+              <div className="page-head"><h1>Make</h1></div>
+              <Tabs label="Make" base="/ideas" current={sub === "suggested" ? "board" : sub} tabs={MAKE_TABS} />
+              {sub === "swings" ? <DailySwings /> : sub === "suggested" ? <Suggested /> : sub === "editor" ? <EditorNotesPage /> : <Notebook />}
             </>
           )
           : section === "ideas" && sub === "board" ? <Ideas />
@@ -259,7 +212,7 @@ function Shell(props: { google: GoogleResult | null; clearGoogle: () => void; on
           )
           : section === "research" ? <Research />
           : section === "settings" ? <Settings onSignedOut={props.onSignedOut} />
-          : <div className="empty"><h3>That page does not exist</h3><p><a href="#/">Go to the home page</a></p></div>}
+          : <div className="empty"><h3>That page does not exist</h3><p><a href="#/">Go to Today</a></p></div>}
       </main>
     </div>
   );

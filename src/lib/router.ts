@@ -1,4 +1,4 @@
-// A tiny hash router: #/videos, #/research/keywords, #/?google=connected
+// A tiny hash router: #/channel, #/research/keywords, #/?google=connected
 
 import { useSyncExternalStore } from "react";
 

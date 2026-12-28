@@ -10,6 +10,7 @@ import { centreOn, clampCrop, defaultCrop, fitWithin, pictureFiles, resizeCrop, 
 import { auditAll, dominantTagWord } from "../src/lib/seo.ts";
 import { bucket, change, fillDays, headline, libraryComplete, myTopics, splitPeriod, timeline, titleStats, totals } from "../src/lib/stats.ts";
 import type { DailyRow, FormatDailyRow, Idea, Video } from "../src/lib/types.ts";
+import { CHANNEL_TABS, DOCK, MAKE_TABS, NAV, redirectFor } from "../src/lib/sections.ts";
 
 const NOW = new Date("2026-11-16T12:00:00Z");
 const row = (date: string, views: number, extra: Partial<DailyRow> = {}): DailyRow => ({
@@ -1109,5 +1110,41 @@ describe("Claude's drafts, apart from the owner's writing", () => {
     expect(introItems({ meta: { intros } })).toEqual([intros[0]]);
     expect(introItems({ meta: {} })).toEqual([]);
     expect(MAKER["intro maker"]).toBe("the intro maker");
+  });
+});
+
+describe("Sections: old addresses land in the right place", () => {
+  const q = (s: string) => new URLSearchParams(s);
+  it("sends Videos and Stats to Channel, keeping the video asked for", () => {
+    expect(redirectFor("videos", "", q("v=abc"))).toBe("/channel?v=abc");
+    expect(redirectFor("videos", "tests", q(""))).toBe("/channel/tests");
+    expect(redirectFor("stats", "", q(""))).toBe("/channel/charts");
+    expect(redirectFor("stats", "recap", q(""))).toBe("/channel/recap");
+    expect(redirectFor("stats", "games", q(""))).toBe("/channel/games");
+    expect(redirectFor("stats", "funnel", q("x=1"))).toBe("/channel/games?x=1&open=funnel");
+  });
+  it("sends the planner to the board's By date", () => {
+    expect(redirectFor("ideas", "planner", q(""))).toBe("/ideas/board?view=date");
+  });
+  it("keeps the older moves", () => {
+    expect(redirectFor("recap", "", q(""))).toBe("/channel/recap");
+    expect(redirectFor("notes", "", q(""))).toBe("/playbook/lines");
+    expect(redirectFor("videos", "games", q(""))).toBe("/channel/games");
+    expect(redirectFor("videos", "funnel", q(""))).toBe("/channel/games?open=funnel");
+    expect(redirectFor("ideas", "notebook", q(""))).toBe("/ideas");
+    expect(redirectFor("ideas", "templates", q(""))).toBe("/playbook");
+  });
+  it("leaves pages that did not move alone", () => {
+    expect(redirectFor("ideas", "", q("edit=1"))).toBeNull();
+    expect(redirectFor("channel", "games", q(""))).toBeNull();
+    expect(redirectFor("ideas", "suggested", q(""))).toBeNull();
+    expect(redirectFor("ideas", "editor", q(""))).toBeNull();
+    expect(redirectFor("", "", q(""))).toBeNull();
+  });
+  it("puts Today, Make and Channel in the phone bar and the rest under More", () => {
+    expect(NAV.slice(0, DOCK).map((n) => n.label)).toEqual(["Today", "Make", "Channel"]);
+    expect(NAV.slice(DOCK).map((n) => n.label)).toEqual(["Research", "Playbook", "Goals", "Comments", "Settings"]);
+    expect(MAKE_TABS.map((t) => t.label)).toEqual(["Notebook", "Board", "Swings"]);
+    expect(CHANNEL_TABS.map((t) => t.label)).toEqual(["Videos", "Charts", "Recap", "By game"]);
   });
 });

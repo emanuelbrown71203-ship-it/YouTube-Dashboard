@@ -373,7 +373,7 @@ export function First48({ video, heading }: { video: Video; heading?: boolean })
   return (
     <div className="panel panel-pad first48">
       {heading ? <div className="small muted" style={{ marginBottom: 2 }}>First 48 hours</div> : null}
-      {heading ? <a className="clip" style={{ fontWeight: 650, display: "block", color: "var(--ink)" }} href={`#/videos?v=${video.id}`}>{video.title}</a> : null}
+      {heading ? <a className="clip" style={{ fontWeight: 650, display: "block", color: "var(--ink)" }} href={`#/channel?v=${video.id}`}>{video.title}</a> : null}
       <div className="row-wrap" style={{ alignItems: "flex-end", gap: "6px 18px", margin: "8px 0 4px" }}>
         <div><span className="fig" style={{ fontSize: 28 }}>{whole(read.now.views)}</span> <span className="soft">views after {hours < 1 ? "under an hour" : `${hours} hour${hours === 1 ? "" : "s"}`}</span></div>
         {verdict ? (
