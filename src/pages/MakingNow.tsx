@@ -2,9 +2,10 @@
 // takes them straight there. It opens Today (the video due soonest, the others folded) and the board, because the owner asked the app to
 // "show me what's next": everything else waits until they ask for it.
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { useSaveNow } from "../components/autosave.tsx";
 import { Fold, useToast } from "../components/ui.tsx";
-import { getPieceCounts, saveIdea } from "../lib/api.ts";
+import { getPieceCounts } from "../lib/api.ts";
 import { keys, useIdeas } from "../lib/hooks.ts";
 import { dueWord, makingOrder, nextStage, nextStep, stageLabel } from "../lib/nextStep.ts";
 import type { Idea } from "../lib/types.ts";
@@ -21,7 +22,7 @@ export const stepHref = (id: string, place: string | null) => `#/ideas?edit=${id
 export function MakingNow({ where }: { where: "home" | "ideas" }) {
   const ideas = useIdeas();
   const counts = usePieceCounts();
-  const queryClient = useQueryClient();
+  const saveNow = useSaveNow<Idea>("yt_ideas", keys.ideas);
   const toast = useToast();
   if (ideas.isLoading) return null;
   const list = makingOrder((ideas.data ?? []).filter(inMaking));
@@ -30,14 +31,8 @@ export function MakingNow({ where }: { where: "home" | "ideas" }) {
   const advance = async (idea: Idea) => {
     const to = nextStage(idea.status);
     if (!to) return;
-    try {
-      await saveIdea({ id: idea.id, title: idea.title, status: to.key, picked_at: idea.picked_at ?? new Date().toISOString() });
-      await queryClient.invalidateQueries({ queryKey: keys.ideas });
-      toast(`Moved to ${to.label}.`, {
-        action: { label: "Undo", run: () => void saveIdea({ id: idea.id, title: idea.title, status: idea.status, picked_at: idea.picked_at }).then(() => queryClient.invalidateQueries({ queryKey: keys.ideas })) },
-      });
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not move the video. Try again.", { error: true });
+    if (await saveNow(idea.id, { status: to.key, picked_at: idea.picked_at ?? new Date().toISOString() })) {
+      toast(`Moved to ${to.label}.`, { action: { label: "Undo", run: () => void saveNow(idea.id, { status: idea.status, picked_at: idea.picked_at }) } });
     }
   };
 

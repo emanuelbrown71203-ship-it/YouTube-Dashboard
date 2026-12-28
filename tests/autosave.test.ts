@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Autosaver, autosaveView, type AutosaveSpec, type KeyStore, type Row, askBeforeClosing, dropLocal, ideaHold, ideaReady, ideaRow, keepLocal, linkHold, resumeLocal } from "../src/lib/autosave.ts";
+import { Autosaver, autosaveView, type AutosaveSpec, type Row, askBeforeClosing, caretAfter, ideaHold, ideaReady, ideaRow, linkHold } from "../src/lib/autosave.ts";
 import type { IdeaDraft } from "../src/lib/types.ts";
 
 type Form = { title: string; hook: string | null };
@@ -7,31 +7,64 @@ type Form = { title: string; hook: string | null };
 /** A spec that records what it was asked to save; `patches` and `creates` can be held open or made to fail. */
 function recorder(opts: { id?: string | null; ready?: (f: Form) => boolean; hold?: AutosaveSpec<Form>["hold"] } = {}) {
   const calls: { kind: "patch" | "create"; id?: string; fields: Row; base?: Row }[] = [];
+  const kept: { id: string; fields: Row | null; base: Row | null }[] = [];
+  const drafts: (Form | null)[] = [];
+  let answer: Row | null = null;
   let fail = 0;
   let gate: Promise<void> | null = null;
   const spec: AutosaveSpec<Form> = {
     row: (f) => ({ title: f.title.trim(), hook: f.hook }),
     hold: opts.hold,
     ready: opts.ready,
-    create: async (row) => {
-      calls.push({ kind: "create", fields: row });
+    create: async (id, row) => {
+      calls.push({ kind: "create", id, fields: row });
       if (gate) await gate;
-      return "new-id";
+      if (fail > 0) { fail--; throw new Error("offline"); }
     },
     patch: async (id, fields, base) => {
       calls.push({ kind: "patch", id, fields, base });
       if (gate) await gate;
       if (fail > 0) { fail--; throw new Error("offline"); }
+      if (answer) { const saved = answer; answer = null; return { sent: fields, saved: { ...fields, ...saved } }; }
     },
+    keep: (id, fields, base) => { kept.push({ id, fields, base }); },
+    keepNew: (id, row) => { kept.push({ id, fields: row, base: null }); },
+    keepDraft: (form) => { drafts.push(form); },
+    needs: "Give it a title to save it.",
   };
   return {
-    calls, spec,
+    calls, spec, kept, drafts,
+    /** The next save comes back with another device's text kept too. */
+    answerWith: (saved: Row) => { answer = saved; },
     failNext: (n = 1) => { fail = n; },
     hold: () => { let open!: () => void; gate = new Promise((r) => { open = r; }); return () => { gate = null; open(); }; },
   };
 }
 
-const start = (form: Partial<Form> = {}, id: string | null = "i1") => ({ id, form: { title: "Old", hook: null, ...form } });
+const start = (form: Partial<Form> = {}, id: string | null = "i1") => ({ id, form: { title: "Old", hook: null, ...form } as Form });
+const named = { newId: () => "new-id" };
+
+describe("The cursor when another device's text comes into the box", () => {
+  /** The cursor is the | in each text. */
+  const moves = (before: string, after: string) => {
+    const at = before.indexOf("|");
+    const to = after.indexOf("|");
+    const text = after.replace("|", "");
+    expect(caretAfter(before.replace("|", ""), at, text)).toBe(to);
+  };
+  it("stays where the owner is typing", () => {
+    moves("one goes|\ntwo", "one goes|\ntwo\nthree");
+    moves("one\ntwo|", "zero\none\ntwo|");
+    moves("one\ntw|o", "one\ntw|o");
+    moves("|", "|new");
+  });
+  it("stays in its line when text came in both above and below", () => {
+    moves("one\ntwo th|at\nthree", "zero\none\ntwo th|at\nthree\nfour");
+  });
+  it("goes no further than the text when its line is gone", () => {
+    expect(caretAfter("one two", 7, "x")).toBe(1);
+  });
+});
 
 describe("Autosave", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -108,7 +141,7 @@ describe("Autosave", () => {
 
   it("makes a new row once it has what it needs, and only once", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "" });
-    const s = new Autosaver(() => r.spec, start({ title: "" }, null));
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null), named);
     s.change({ title: "", hook: "a" });
     expect(await s.flush()).toBe(true);
     expect(r.calls).toHaveLength(0);
@@ -131,7 +164,7 @@ describe("Autosave", () => {
 
   it("never makes a row the owner did not touch, even when flushed (a filled-in idea closed as it came)", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "" });
-    const s = new Autosaver(() => r.spec, start({ title: "Filled in" }, null));
+    const s = new Autosaver(() => r.spec, start({ title: "Filled in" }, null), named);
     expect(await s.flush()).toBe(true);
     expect(r.calls).toHaveLength(0);
     s.change({ title: "Filled in", hook: null });
@@ -141,7 +174,7 @@ describe("Autosave", () => {
 
   it("what an editor reads after a save is live, not what it was when the screen was drawn", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "" });
-    const s = new Autosaver(() => r.spec, start({ title: "" }, null));
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null), named);
     const view = autosaveView(s, s.state);
     s.change({ title: "Typed and closed at once", hook: null });
     await view.flush();
@@ -150,89 +183,154 @@ describe("Autosave", () => {
     expect(view.touched).toBe(true);
   });
 
-  it("a new form that can't be made yet says nothing is held, even after a save pass (nothing old is kept)", async () => {
+  it("a new form with writing that can't be made yet says what it needs, and nothing is called held", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "", hold: (row): Record<string, string> => (row.title ? {} : { title: "Empty, so the old one is kept." }) });
-    const s = new Autosaver(() => r.spec, start({ title: "" }, null));
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null), named);
     await s.flush();
-    expect(s.state.held).toBeNull();
+    expect(s.state).toEqual({ status: "idle", held: null, needs: null });
     s.change({ title: "", hook: "a hook" });
-    expect(s.state.held).toBeNull();
+    expect(s.state).toEqual({ status: "idle", held: null, needs: "Give it a title to save it." });
+    await s.flush();
+    expect(s.state.needs).toBe("Give it a title to save it.");
+    s.change({ title: "T", hook: "a hook" });
+    expect(s.state.needs).toBeNull();
   });
 
   it("says when a new form has writing but cannot be made yet", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "" });
-    const s = new Autosaver(() => r.spec, start({ title: "" }, null));
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null), named);
     expect(s.blocked).toBe(false);
     s.change({ title: "", hook: "a" });
     expect(s.blocked).toBe(true);
   });
 
-  it("reset swaps in newer saved text only before the owner types", async () => {
+  it("newer saved text is swapped in while nothing here is unsaved, even after an earlier save", async () => {
+    const r = recorder();
+    const puts: Row[] = [];
+    const s = new Autosaver(() => r.spec, start(), { onPut: (p) => puts.push(p) });
+    s.change({ title: "Old", hook: "from the phone" });
+    await s.flush();
+    s.absorb({ title: "Old", hook: "from the laptop" });
+    expect(s.value).toEqual({ title: "Old", hook: "from the laptop" });
+    expect(puts).toEqual([{ hook: "from the laptop" }]);
+    s.change({ title: "Old", hook: "from the laptop!" });
+    await s.flush();
+    expect(r.calls[1]).toEqual({ kind: "patch", id: "i1", fields: { hook: "from the laptop!" }, base: { hook: "from the laptop" } });
+  });
+
+  it("newer saved text that arrives after typing began is added to, never written over", async () => {
     const r = recorder();
     const s = new Autosaver(() => r.spec, start());
-    expect(s.reset({ title: "Old", hook: "from the laptop" })).toBe(true);
-    s.change({ title: "Old", hook: "from the laptop!" });
-    expect(s.reset({ title: "Old", hook: "other" })).toBe(false);
+    s.change({ title: "Old", hook: "typed here" });
+    s.absorb({ title: "Old", hook: "saved there" });
+    expect(s.value.hook).toBe("saved there\ntyped here");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.calls).toEqual([{ kind: "patch", id: "i1", fields: { hook: "saved there\ntyped here" }, base: { hook: "saved there" } }]);
+  });
+
+  it("when a save keeps another device's lines too, the box shows them, under what was typed since", async () => {
+    const r = recorder();
+    const s = new Autosaver(() => r.spec, start());
+    r.answerWith({ hook: "theirs\nmine" });
+    const open = r.hold();
+    s.change({ title: "Old", hook: "mine" });
+    const first = s.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    s.change({ title: "Old", hook: "mine\nand more" });
+    open();
+    await first;
+    expect(s.value.hook).toBe("theirs\nmine\nand more");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.calls[1]).toMatchObject({ fields: { hook: "theirs\nmine\nand more" }, base: { hook: "theirs\nmine" } });
+  });
+
+  it("text undone while a save runs is saved too, without another key", async () => {
+    const r = recorder();
+    const s = new Autosaver(() => r.spec, start({ hook: "a" }));
+    const open = r.hold();
+    s.change({ title: "Old", hook: "ab" });
+    void s.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    s.change({ title: "Old", hook: "a" });
+    open();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.calls.map((c) => c.fields)).toEqual([{ hook: "ab" }, { hook: "a" }]);
+    expect(s.state.status).toBe("saved");
+  });
+
+  it("text undone after a failed save is sent again: the failed one may have landed", async () => {
+    const r = recorder();
+    const s = new Autosaver(() => r.spec, start({ hook: "a" }));
+    r.failNext();
+    s.change({ title: "Old", hook: "ab" });
     await s.flush();
-    expect(r.calls[0]).toEqual({ kind: "patch", id: "i1", fields: { hook: "from the laptop!" }, base: { hook: "from the laptop" } });
-  });
-});
-
-/** A Storage stand-in for the tests. */
-function memory(): KeyStore & { dump: () => Record<string, unknown> } {
-  const m = new Map<string, string>();
-  return {
-    getItem: (k) => m.get(k) ?? null,
-    setItem: (k, v) => { m.set(k, v); },
-    removeItem: (k) => { m.delete(k); },
-    key: (i) => [...m.keys()][i] ?? null,
-    get length() { return m.size; },
-    dump: () => Object.fromEntries([...m].map(([k, v]) => [k, JSON.parse(v)])),
-  };
-}
-
-describe("Autosave: copies kept on the device", () => {
-  it("keeps the first base, and is dropped once that text is saved", () => {
-    const st = memory();
-    keepLocal(st, "yt_ideas", "i1", { hook: "a" }, { hook: null }, 1000);
-    keepLocal(st, "yt_ideas", "i1", { hook: "ab" }, { hook: "a" }, 2000);
-    expect(st.dump()).toEqual({ "yt-unsaved:yt_ideas:i1:hook": { v: "ab", base: null, at: 2000 } });
-    dropLocal(st, "yt_ideas", "i1", { hook: "a" });
-    expect(st.length).toBe(1);
-    dropLocal(st, "yt_ideas", "i1", { hook: "ab" });
-    expect(st.length).toBe(0);
+    s.change({ title: "Old", hook: "a" });
+    expect(r.kept.at(-1)).toEqual({ id: "i1", fields: { hook: "a" }, base: { hook: "a" } });
+    await s.flush();
+    expect(r.calls[1].fields).toEqual({ hook: "a" });
+    expect(s.state.status).toBe("saved");
   });
 
-  it("goes up only when nothing newer was saved, and stays while the write fails", async () => {
-    const st = memory();
-    const day = 86_400_000;
-    const now = 100 * day;
-    keepLocal(st, "yt_ideas", "i1", { hook: "mine" }, { hook: "was" }, now);
-    keepLocal(st, "yt_ideas", "i2", { hook: "mine" }, { hook: "was" }, now);
-    keepLocal(st, "yt_notes", "n1", { text: "line" }, { text: "old" }, now);
-    keepLocal(st, "yt_scripts", "s1", { body: "ancient" }, { body: "x" }, now - 31 * day);
-    keepLocal(st, "yt_goals", "g1", { plan: "p" }, { plan: null }, now);
-    const writes: [string, string, Row][] = [];
-    const db = {
-      read: async (_table: string, id: string) => (
-        id === "i1" ? "was" : id === "i2" ? "newer from the laptop" : id === "n1" ? "old" : id === "g1" ? null : "x"
-      ),
-      write: async (table: string, id: string, fields: Row) => {
-        if (!table) throw new Error("no table");
-        if (id === "n1") throw new Error("offline");
-        writes.push([table, id, fields]);
-      },
-    };
-    expect(await resumeLocal(st, db, now)).toBe(2);
-    expect(writes).toEqual([["yt_ideas", "i1", { hook: "mine" }], ["yt_goals", "g1", { plan: "p" }]]);
-    expect(Object.keys(st.dump())).toEqual(["yt-unsaved:yt_notes:n1:text"]);
+  it("keeps every key on the device at once, before any save goes, but never what is held", () => {
+    const r = recorder({ hold: (row): Record<string, string> => (row.title ? {} : { title: "Empty." }) });
+    const s = new Autosaver(() => r.spec, start());
+    s.change({ title: "", hook: "a" });
+    expect(r.calls).toHaveLength(0);
+    expect(r.kept).toEqual([{ id: "i1", fields: { hook: "a" }, base: { hook: null } }]);
   });
 
-  it("drops a copy whose row is gone", async () => {
-    const st = memory();
-    keepLocal(st, "yt_ideas", "gone", { hook: "a" }, { hook: null });
-    expect(await resumeLocal(st, { read: async () => undefined, write: async () => { throw new Error("no"); } })).toBe(0);
-    expect(st.length).toBe(0);
+  it("a new one is kept on the device too: as a draft until it can be made, then as the row to make", async () => {
+    const r = recorder({ ready: (f) => f.title.trim() !== "" });
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null), named);
+    s.change({ title: "", hook: "a" });
+    expect(r.drafts.at(-1)).toEqual({ title: "", hook: "a" });
+    s.change({ title: "T", hook: "a" });
+    expect(r.drafts.at(-1)).toBeNull();
+    expect(r.kept.at(-1)).toEqual({ id: "new-id", fields: { title: "T", hook: "a" }, base: null });
+    s.change({ title: "", hook: "a" });
+    expect(r.kept.at(-1)).toEqual({ id: "new-id", fields: null, base: null });
+    expect(r.drafts.at(-1)).toEqual({ title: "", hook: "a" });
+    s.discard();
+    expect(r.drafts.at(-1)).toBeNull();
+    expect(s.blocked).toBe(false);
+  });
+
+  it("leaves alone a draft it never opened: something else made meanwhile does not clear it", async () => {
+    const r = recorder({ ready: (f) => f.title.trim() !== "" });
+    const s = new Autosaver(() => r.spec, start({ title: "From Research" }, null), named);
+    s.change({ title: "From Research!", hook: null });
+    await s.flush();
+    expect(s.id).toBe("new-id");
+    expect(r.drafts).toEqual([]);
+  });
+
+  it("a row whose first answer was lost is asked for again under the same id", async () => {
+    const r = recorder({ ready: (f) => f.title.trim() !== "" });
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null), named);
+    r.failNext();
+    s.change({ title: "T", hook: null });
+    expect(await s.flush()).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(r.calls.map((c) => [c.kind, c.id])).toEqual([["create", "new-id"], ["create", "new-id"]]);
+    expect(s.id).toBe("new-id");
+  });
+
+  it("opens on what this device still had to save, and sends it", async () => {
+    const r = recorder();
+    r.spec.unsaved = () => ({ fields: { hook: "typed offline" }, base: { hook: "saved" } });
+    const s = new Autosaver(() => r.spec, start({ hook: "saved" }));
+    expect(s.value.hook).toBe("typed offline");
+    await s.flush();
+    expect(r.calls).toEqual([{ kind: "patch", id: "i1", fields: { hook: "typed offline" }, base: { hook: "saved" } }]);
+  });
+
+  it("a new form opens on the draft left behind, and asks before it is closed", () => {
+    const r = recorder({ ready: (f) => f.title.trim() !== "" });
+    r.spec.draft = () => ({ title: "", hook: "left behind" });
+    const s = new Autosaver(() => r.spec, start({ title: "" }, null), named);
+    expect(s.value.hook).toBe("left behind");
+    expect(s.blocked).toBe(true);
+    expect(askBeforeClosing(s)).toBe("Give it a title to save it. Close without keeping it?");
   });
 });
 
@@ -254,6 +352,7 @@ describe("Autosave: the idea editor", () => {
   it("an emptied title is held, the rest still saves", () => {
     expect(ideaHold({ title: "", hook: "a" })).toEqual({ title: "Your title can't be empty, so the old one is kept." });
     expect(ideaHold({ title: "A", hook: "a" })).toEqual({});
+    expect(ideaHold({ title: "A", inspiration_url: "you" })).toEqual({ inspiration_url: "The link should start with https://, so it isn't saved yet." });
   });
 });
 
@@ -268,25 +367,61 @@ describe("Autosave: goals, tests, lines, templates, scripts", () => {
 });
 
 describe("Autosave: closing an editor", () => {
-  const idle = { status: "saved" as const, held: null };
+  const idle = { status: "saved" as const, held: null, needs: null };
   it("asks before dropping a new one that can't be made yet", () => {
-    expect(askBeforeClosing({ id: null, blocked: true, state: idle }, "Give the idea a title to keep it.")).toBe("Give the idea a title to keep it. Close without keeping it?");
+    expect(askBeforeClosing({ id: null, blocked: true, state: { ...idle, status: "idle", needs: "Give the idea a title to save it." } })).toBe("Give the idea a title to save it. Close without keeping it?");
   });
   it("asks before closing on something held back, so a half-typed link is not lost unseen", () => {
-    expect(askBeforeClosing({ id: "a", blocked: false, state: { status: "saved", held: "The link should start with https://, so it isn't saved yet." } }, ""))
+    expect(askBeforeClosing({ id: "a", blocked: false, state: { ...idle, held: "The link should start with https://, so it isn't saved yet." } }))
       .toBe("The link should start with https://, so it isn't saved yet. Close anyway?");
   });
   it("closes without asking when everything is saved", () => {
-    expect(askBeforeClosing({ id: "a", blocked: false, state: idle }, "")).toBeNull();
-    expect(askBeforeClosing({ id: null, blocked: false, state: { status: "idle", held: null } }, "x")).toBeNull();
+    expect(askBeforeClosing({ id: "a", blocked: false, state: idle })).toBeNull();
+    expect(askBeforeClosing({ id: null, blocked: false, state: { ...idle, status: "idle" } })).toBeNull();
   });
 });
 
 describe("Autosave: the notebook", () => {
-  it("a note part is written back into the whole line, and an emptied line is held", async () => {
-    const { noteSave } = await import("../src/lib/notebook.ts");
-    expect(noteSave("Podcast\nold point\n\nVideo\nkeep this", 0, "new point")).toBe("Podcast\nnew point\n\nVideo\nkeep this");
-    expect(noteSave("just one line", null, "  ")).toBeNull();
-    expect(noteSave("Podcast\nold\n\nVideo\nkeep", 0, "")).toBe("Podcast\n\nVideo\nkeep");
+  describe("a line written in parts", () => {
+    const text = "Podcast\nold point\n\nVideo\nkeep this\n\nLast\n- one";
+    it("saves the same part however often it is typed in, blank lines and all", async () => {
+      const { openPart } = await import("../src/lib/notebook.ts");
+      const p = openPart(text, 1);
+      expect(p.body).toBe("keep this");
+      expect(p.whole("keep this\n\na new thought")).toBe("Podcast\nold point\n\nVideo\nkeep this\n\na new thought\n\nLast\n- one");
+      expect(p.whole("keep this\n\na new thought\n\nand another")).toBe("Podcast\nold point\n\nVideo\nkeep this\n\na new thought\n\nand another\n\nLast\n- one");
+      expect(p.whole("")).toBe("Podcast\nold point\n\nVideo\n\nLast\n- one");
+      expect(p.whole("back")).toBe("Podcast\nold point\n\nVideo\nback\n\nLast\n- one");
+    });
+    it("untouched, gives the text back exactly as it was", async () => {
+      const { openPart } = await import("../src/lib/notebook.ts");
+      for (const [t, part] of [["A\n  - x\n\n\nB\n", 0], ["A\n\n\n  B\n - y\n", 1], ["  one line \n", null], ["A\n\nB", 1]] as [string, number | null][]) {
+        const p = openPart(t, part);
+        expect(p.whole(p.body)).toBe(t);
+      }
+    });
+    it("takes in what another device changed in another part, and keeps writing this one", async () => {
+      const { openPart } = await import("../src/lib/notebook.ts");
+      const p = openPart(text, 1);
+      p.whole("keep this too");
+      expect(p.take("Podcast\nnew point\n\nVideo\nkeep this too\n\nLast\n- one\n- two")).toBe("keep this too");
+      expect(p.whole("done")).toBe("Podcast\nnew point\n\nVideo\ndone\n\nLast\n- one\n- two");
+    });
+    it("takes in what another device changed in this part", async () => {
+      const { openPart } = await import("../src/lib/notebook.ts");
+      const p = openPart(text, 1);
+      expect(p.take("Podcast\nold point\n\nVideo\nkeep this\nfrom the laptop\n\nLast\n- one")).toBe("keep this\nfrom the laptop");
+      expect(p.whole("keep this\nfrom the laptop!")).toBe("Podcast\nold point\n\nVideo\nkeep this\nfrom the laptop!\n\nLast\n- one");
+    });
+    it("when the line was rewritten beyond recognition, the box shows all of it", async () => {
+      const { openPart } = await import("../src/lib/notebook.ts");
+      const p = openPart(text, 1);
+      expect(p.take("something else entirely")).toBe("something else entirely");
+      expect(p.whole("something else entirely!")).toBe("something else entirely!");
+    });
+    it("a page that is gone after the line was rewritten falls back to that line's first page", async () => {
+      const { findPage } = await import("../src/lib/notebook.ts");
+      expect(findPage([{ key: "idea-a-plan" }, { key: "note-n1-0" }], "note-n1-2")).toBe(1);
+    });
   });
 });

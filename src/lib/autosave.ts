@@ -1,11 +1,14 @@
 /**
  * Writing saves itself, like a Google Doc: a second after the owner stops typing, and at once when a box
  * closes, a page turns or the app goes to the background. Only the fields that changed are sent, so a hook
- * typed on the phone never wipes an outline written on the laptop. Until a save has gone through, what was
- * typed is also kept on the device (`keepLocal`), and goes up the next time the app opens or the connection
- * comes back (`resumeLocal`), unless another device saved newer text first. Nothing here touches React or
- * the database: the editors hand in how to save (`AutosaveSpec`).
+ * typed on the phone never wipes an outline written on the laptop. Every key is also kept on the device
+ * until it is saved (`outbox.ts`), so closing the app or losing the connection loses nothing, and a box
+ * opens on whatever is still waiting there. Newer text saved on another device comes in while the box is
+ * open (`absorb`); when both changed, both are kept. Nothing here touches React or the database: the editors
+ * hand in how to save (`AutosaveSpec`).
  */
+
+import { mergeValue, type Pushed, same } from "./outbox.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -13,26 +16,41 @@ export interface SaveState {
   status: "idle" | "waiting" | "saving" | "saved" | "failed";
   /** Why part of the writing is not being saved yet (an empty title, a half-typed link), or null. */
   held: string | null;
+  /** What something new still needs before it can be saved at all ("Give it a title to save it."), or null. */
+  needs: string | null;
 }
 
 export interface AutosaveSpec<F> {
   /** The database fields the form writes, cleaned the way they are stored (trimmed, empty to null). */
   row(form: F): Row;
+  /** The form with these database fields put in it (newer text from another device). Without it they are set by name. */
+  apply?(form: F, fields: Row): F;
   /** Fields that cannot be saved as they stand, each with what to tell the owner. They keep their old value. */
   hold?(row: Row, form: F): Record<string, string>;
-  /** For a form that is not a row yet: whether it has what it needs to become one. */
+  /** For a form that is not a row yet: whether it has what it needs to become one, and what to say when it hasn't. */
   ready?(form: F): boolean;
-  /** Makes the row (once) and gives back its id. */
-  create?(row: Row): Promise<string>;
+  needs?: string | ((form: F) => string);
+  /** Makes the row under this id. Asked again with the same id when the answer was lost, so it is made once. */
+  create?(id: string, row: Row): Promise<Pushed | void>;
   /** Writes these fields; `base` is what the database held for them before. */
-  patch(id: string, fields: Row, base: Row): Promise<void>;
+  patch(id: string, fields: Row, base: Row): Promise<Pushed | void>;
+  /** Keeps what was typed on the device, at every key (`Outbox.keep`, `keepNew`, `keepDraft`). */
+  keep?(id: string, fields: Row, base: Row): void;
+  keepNew?(id: string, row: Row | null): void;
+  keepDraft?(form: F | null): void;
+  /** What this device still has waiting for the row, and the draft a blank new form opens on. */
+  unsaved?(id: string): { fields: Row; base: Row } | null;
+  draft?(blank: F): F | null;
+  /** These fields as saved now, read when the form opens and when the owner comes back to it. */
+  fresh?(id: string, fields: string[]): Promise<Row | null>;
+  /** Tells the device's outbox an editor is open on this row; gives back how to say it closed. */
+  busy?(id: string): () => void;
 }
 
 /** The pause after the last key before saving, and the wait before trying again after a failed save. */
 export const SAVE_DELAY = 1000;
 export const RETRY_DELAY = 5000;
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const without = (row: Row, keys: string[]): Row => Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)));
 
 export class Autosaver<F> {
@@ -40,25 +58,57 @@ export class Autosaver<F> {
   /** What the database holds for this row, as far as this device knows. */
   private confirmed: Row;
   private rowId: string | null;
+  /** The id a new row will have: chosen here, so asking twice still makes one. */
+  private readonly newId: string;
+  /** Fields the owner changed since the form opened, and ones whose last save failed (it may have landed). */
+  private readonly typed = new Set<string>();
+  private readonly unsure = new Set<string>();
   private chain: Promise<boolean> = Promise.resolve(true);
   private timer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
-  private current: SaveState = { status: "idle", held: null };
+  private current: SaveState = { status: "idle", held: null, needs: null };
   private saved = false;
   private changed = false;
+  /** The draft on the device is this form's (it opened on it, or wrote it), so it is this form's to clear. */
+  private drafted = false;
 
   constructor(
     private readonly spec: () => AutosaveSpec<F>,
     start: { id: string | null; form: F },
-    private readonly opts: { delay?: number; retry?: number; onState?: (s: SaveState) => void } = {},
+    private readonly opts: { delay?: number; retry?: number; onState?: (s: SaveState) => void; onPut?: (fields: Row) => void; newId?: () => string } = {},
   ) {
+    const s = spec();
     this.form = start.form;
     this.rowId = start.id;
-    this.confirmed = start.id ? spec().row(start.form) : {};
+    this.newId = start.id ?? opts.newId?.() ?? crypto.randomUUID();
+    this.confirmed = start.id ? s.row(start.form) : {};
+    if (start.id) {
+      // The form opens on what this device still has to send, never on the older text under it.
+      const waiting = s.unsaved?.(start.id);
+      if (waiting) {
+        this.form = this.put(this.form, waiting.fields);
+        this.confirmed = { ...this.confirmed, ...waiting.base };
+        this.changed = true;
+      }
+    } else {
+      const left = s.draft?.(start.form);
+      if (left) {
+        this.form = left;
+        this.changed = true;
+        this.drafted = true;
+      }
+    }
+    this.current = { ...this.current, held: this.heldNow(), needs: this.needsNow() };
   }
 
   get id(): string | null { return this.rowId; }
+  /** The row's id, or the one it will have. */
+  get key(): string { return this.rowId ?? this.newId; }
+  /** The form as it stands. */
+  get value(): F { return this.form; }
+  /** The database fields it writes. */
+  get fields(): string[] { return Object.keys(this.spec().row(this.form)); }
   get state(): SaveState { return this.current; }
   /** Something was saved since the form opened. */
   get savedAny(): boolean { return this.saved; }
@@ -70,25 +120,15 @@ export class Autosaver<F> {
   change(form: F): void {
     this.form = form;
     this.changed = true;
-    if (this.timer) clearTimeout(this.timer);
-    const held = this.heldNow();
+    this.keep();
+    const held = this.heldNow(), needs = this.needsNow();
     if (this.pending()) {
-      this.set({ status: "waiting", held });
-      this.timer = setTimeout(() => void this.flush(), this.opts.delay ?? SAVE_DELAY);
+      this.set({ status: "waiting", held, needs });
+      this.arm();
     } else {
-      this.set({ status: this.current.status === "waiting" ? (this.saved ? "saved" : "idle") : this.current.status, held });
+      if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+      this.set({ status: this.current.status === "waiting" ? (this.saved ? "saved" : "idle") : this.current.status, held, needs });
     }
-  }
-
-  /** Why part of the form, as it stands, cannot be saved yet. */
-  private heldNow(): string | null {
-    const spec = this.spec();
-    return this.saves(spec) ? Object.values(spec.hold?.(spec.row(this.form), this.form) ?? {})[0] ?? null : null;
-  }
-
-  /** A save would go ahead: the row exists, or a new one is ready to be made. Until then nothing is "held". */
-  private saves(spec: AutosaveSpec<F>): boolean {
-    return this.rowId !== null || (this.changed && Boolean(spec.create) && (spec.ready?.(this.form) ?? true));
   }
 
   /** Saves now (after any save already running). True when everything that can be saved is saved. */
@@ -99,12 +139,47 @@ export class Autosaver<F> {
     return this.chain;
   }
 
-  /** Newer saved text, swapped in only while the owner has not typed anything yet. */
-  reset(form: F): boolean {
-    if (this.changed) return false;
-    this.form = form;
-    this.confirmed = this.rowId ? this.spec().row(form) : {};
-    return true;
+  /**
+   * What the database holds now, brought into the form: a field nobody touched here simply takes it, and one
+   * the owner is writing keeps their words with the other device's (`mergeValue`). `base` is what both
+   * versions grew from.
+   */
+  absorb(newest: Row, base: Row = this.confirmed): void {
+    if (this.rowId === null) return;
+    const spec = this.spec();
+    const row = spec.row(this.form);
+    const held = spec.hold?.(row, this.form) ?? {};
+    const put: Row = {};
+    const known = { ...this.confirmed };
+    for (const [field, theirs] of Object.entries(newest)) {
+      if (!(field in row)) continue;
+      known[field] = theirs;
+      if (field in held) continue;
+      const value = mergeValue(field, base[field], row[field], theirs);
+      if (!same(value, row[field])) put[field] = value;
+    }
+    this.confirmed = known;
+    if (Object.keys(put).length) {
+      this.form = this.put(this.form, put);
+      this.opts.onPut?.(put);
+    }
+    if (this.pending()) {
+      this.keep();
+      if (!this.disposed && !this.timer && this.current.status !== "saving") {
+        this.set({ ...this.current, status: "waiting" });
+        this.arm();
+      }
+    }
+  }
+
+  /** The owner chose not to keep something that could not be made: nothing of it is left on the device. */
+  discard(): void {
+    if (this.rowId !== null) return;
+    this.changed = false;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.spec().keepNew?.(this.newId, null);
+    this.keepDraft(null);
+    this.set({ status: "idle", held: null, needs: null });
   }
 
   /** Back in use after `dispose` (React runs an effect's clean-up and set-up again in development). */
@@ -117,142 +192,149 @@ export class Autosaver<F> {
     this.disposed = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.timer = this.retryTimer = null;
+  }
+
+  private put(form: F, fields: Row): F {
+    return this.spec().apply?.(form, fields) ?? ({ ...form, ...fields } as F);
+  }
+
+  /** What something new still needs before it can be made, once the owner has written in it. */
+  private needsNow(): string | null {
+    const { needs } = this.spec();
+    return this.blocked ? (typeof needs === "function" ? needs(this.form) : needs ?? null) : null;
+  }
+
+  private keepDraft(form: F | null): void {
+    if (form === null && !this.drafted) return;
+    this.drafted = form !== null;
+    this.spec().keepDraft?.(form);
+  }
+
+  private arm(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.flush(), this.opts.delay ?? SAVE_DELAY);
+  }
+
+  /** What can be saved of the form as it stands, and why the rest can't. */
+  private split(): { fields: Row; held: string | null } {
+    const spec = this.spec();
+    const row = spec.row(this.form);
+    const held = spec.hold?.(row, this.form) ?? {};
+    return { fields: without(row, Object.keys(held)), held: this.goes(spec) ? Object.values(held)[0] ?? null : null };
+  }
+
+  private heldNow(): string | null {
+    return this.split().held;
+  }
+
+  /** A save would go ahead: the row exists, or a new one is ready to be made. Until then nothing is "held". */
+  private goes(spec: AutosaveSpec<F>): boolean {
+    return this.rowId !== null || (this.changed && Boolean(spec.create) && (spec.ready?.(this.form) ?? true));
+  }
+
+  /** Keeps the form on the device as it stands, before anything is sent. */
+  private keep(): void {
+    const spec = this.spec();
+    const { fields } = this.split();
+    if (this.rowId === null) {
+      if (!spec.create) return;
+      const ready = this.goes(spec);
+      spec.keepNew?.(this.newId, ready ? fields : null);
+      this.keepDraft(ready ? null : this.form);
+      return;
+    }
+    for (const [k, v] of Object.entries(fields)) if (!same(v, this.confirmed[k])) this.typed.add(k);
+    const kept = Object.keys(fields).filter((k) => this.typed.has(k));
+    if (kept.length) spec.keep?.(this.rowId, pick(fields, kept), pick(this.confirmed, kept));
+  }
+
+  /** The fields a save would send now. */
+  private left(fields: Row): string[] {
+    return Object.keys(fields).filter((k) => this.unsure.has(k) || !same(fields[k], this.confirmed[k]));
   }
 
   private pending(): boolean {
-    const spec = this.spec();
-    const row = spec.row(this.form);
-    const fields = without(row, Object.keys(spec.hold?.(row, this.form) ?? {}));
-    if (this.rowId === null) return this.changed && Boolean(spec.create) && (spec.ready?.(this.form) ?? true);
-    return Object.keys(fields).some((k) => !same(fields[k], this.confirmed[k]));
+    if (this.rowId === null) return this.goes(this.spec());
+    return this.left(this.split().fields).length > 0;
   }
 
   private set(next: SaveState) {
-    if (next.status === this.current.status && next.held === this.current.held) return;
+    if (next.status === this.current.status && next.held === this.current.held && next.needs === this.current.needs) return;
     this.current = next;
     this.opts.onState?.(next);
   }
 
   private async once(): Promise<boolean> {
     const spec = this.spec();
-    const row = spec.row(this.form);
-    const held = spec.hold?.(row, this.form) ?? {};
-    const heldMessage = this.saves(spec) ? Object.values(held)[0] ?? null : null;
-    const fields = without(row, Object.keys(held));
+    const { fields, held } = this.split();
+    const needs = this.needsNow();
+    let sending: string[] = [];
     try {
       if (this.rowId === null) {
         // A new row is made only from something the owner did: a form that came filled in and was left alone is not kept.
-        if (!this.changed || !spec.create || !(spec.ready?.(this.form) ?? true)) {
-          this.set({ status: "idle", held: heldMessage });
+        if (!this.goes(spec)) {
+          this.set({ status: "idle", held, needs });
           return true;
         }
-        this.set({ status: "saving", held: heldMessage });
-        this.rowId = await spec.create(fields);
-        this.confirmed = { ...fields };
+        this.set({ status: "saving", held, needs });
+        const done = (await spec.create!(this.newId, fields)) ?? { sent: fields, saved: fields };
+        this.rowId = this.newId;
+        this.keepDraft(null);
+        this.form = this.put(this.form, { id: this.newId });
+        this.opts.onPut?.({ id: this.newId });
         this.saved = true;
+        this.confirmed = { ...done.sent };
+        this.absorb(done.saved, done.sent);
       } else {
-        const patch = Object.fromEntries(Object.entries(fields).filter(([k, v]) => !same(v, this.confirmed[k])));
-        const keys = Object.keys(patch);
-        if (keys.length) {
-          this.set({ status: "saving", held: heldMessage });
-          await spec.patch(this.rowId, patch, Object.fromEntries(keys.map((k) => [k, this.confirmed[k] ?? null])));
-          this.confirmed = { ...this.confirmed, ...patch };
+        sending = this.left(fields);
+        if (sending.length) {
+          this.set({ status: "saving", held, needs });
+          const patch = pick(fields, sending);
+          const done = (await spec.patch(this.rowId, patch, pick(this.confirmed, sending))) ?? { sent: patch, saved: patch };
+          for (const k of sending) this.unsure.delete(k);
           this.saved = true;
+          this.confirmed = { ...this.confirmed, ...patch };
+          this.absorb(done.saved, { ...this.confirmed, ...done.sent });
         }
       }
     } catch {
-      this.set({ status: "failed", held: heldMessage });
-      if (!this.disposed) this.retryTimer = setTimeout(() => void this.flush(), this.opts.retry ?? RETRY_DELAY);
+      for (const k of sending) this.unsure.add(k);
+      this.set({ status: "failed", held: this.heldNow(), needs: null });
+      if (!this.disposed) {
+        if (this.retryTimer) clearTimeout(this.retryTimer);
+        this.retryTimer = setTimeout(() => void this.flush(), this.opts.retry ?? RETRY_DELAY);
+      }
       return false;
     }
-    this.set({ status: this.pending() ? "waiting" : this.changed || this.saved ? "saved" : "idle", held: heldMessage });
+    // Typed (or undone) while that was going out: it goes too, without waiting for another key.
+    const more = this.pending();
+    this.set({ status: more ? "waiting" : this.changed || this.saved ? "saved" : "idle", held: this.heldNow(), needs: this.needsNow() });
+    if (more && !this.timer && !this.disposed) this.arm();
     return true;
   }
 }
 
-// ---------------------------------------------------------------------------
-// Copies kept on the device until a save goes through
-// ---------------------------------------------------------------------------
-
-/** The part of `Storage` the copies use, so tests can hand in their own. */
-export interface KeyStore {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-  key(index: number): string | null;
-  readonly length: number;
-}
-
-interface LocalCopy { v: unknown; base: unknown; at: number }
-
-export const LOCAL_PREFIX = "yt-unsaved:";
-/** A copy older than this is dropped unsent: the text it was written against is long gone. */
-const LOCAL_DAYS = 30;
-const keyOf = (table: string, id: string, field: string) => `${LOCAL_PREFIX}${table}:${id}:${field}`;
-
-function readCopy(store: KeyStore, key: string): LocalCopy | null {
-  try {
-    const parsed = JSON.parse(store.getItem(key) ?? "null") as LocalCopy | null;
-    return parsed && typeof parsed === "object" && "v" in parsed ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Keeps what is about to be sent. `base` is only noted the first time: what the database held when typing started. */
-export function keepLocal(store: KeyStore, table: string, id: string, fields: Row, base: Row, now = Date.now()): void {
-  for (const [field, v] of Object.entries(fields)) {
-    const key = keyOf(table, id, field);
-    const old = readCopy(store, key);
-    store.setItem(key, JSON.stringify({ v, base: old ? old.base : base[field] ?? null, at: now }));
-  }
-}
-
-/** Drops the copies of fields just saved, unless newer typing replaced them meanwhile. */
-export function dropLocal(store: KeyStore, table: string, id: string, sent: Row): void {
-  for (const [field, v] of Object.entries(sent)) {
-    const key = keyOf(table, id, field);
-    const copy = readCopy(store, key);
-    if (copy && same(copy.v, v)) store.removeItem(key);
-  }
-}
-
 /**
- * Sends the copies left on this device (the app was closed, or offline). A copy goes up only when the
- * database still holds what it was written against; when another device saved newer text, that text wins
- * and the copy is dropped. A copy whose write fails stays for next time. Gives back how many went up.
+ * Where the cursor goes when the text under it is replaced by one with another device's lines in it: the same
+ * place in the owner's own words. `at` is where it was in `before`.
  */
-export async function resumeLocal(
-  store: KeyStore,
-  db: { read(table: string, id: string, field: string): Promise<unknown | undefined>; write(table: string, id: string, fields: Row): Promise<void> },
-  now = Date.now(),
-): Promise<number> {
-  const keys: string[] = [];
-  for (let i = 0; i < store.length; i++) {
-    const key = store.key(i);
-    if (key?.startsWith(LOCAL_PREFIX)) keys.push(key);
-  }
-  let pushed = 0;
-  for (const key of keys) {
-    const copy = readCopy(store, key);
-    const [table, id, field] = key.slice(LOCAL_PREFIX.length).split(":");
-    if (!copy || !table || !id || !field || now - copy.at > LOCAL_DAYS * 86_400_000) {
-      store.removeItem(key);
-      continue;
-    }
-    try {
-      const current = await db.read(table, id, field);
-      if (current !== undefined && !same(current, copy.v) && same(current, copy.base)) {
-        await db.write(table, id, { [field]: copy.v });
-        pushed++;
-      }
-      store.removeItem(key);
-    } catch {
-      // Still offline, or the write was refused: kept for next time.
-    }
-  }
-  return pushed;
+export function caretAfter(before: string, at: number, after: string): number {
+  let top = 0;
+  while (top < before.length && before[top] === after[top]) top++;
+  if (at <= top) return at;
+  let end = 0;
+  while (end < before.length && end < after.length && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  if (before.length - at <= end) return after.length - (before.length - at);
+  // Text came in on both sides: its line is somewhere in the new text.
+  const start = before.lastIndexOf("\n", at - 1) + 1;
+  const stop = before.indexOf("\n", at);
+  const line = before.slice(start, stop < 0 ? undefined : stop);
+  const found = `\n${after}\n`.indexOf(`\n${line}\n`);
+  return Math.min(found < 0 ? at : found + (at - start), after.length);
 }
+
+const pick = (row: Row, keys: string[]): Row => Object.fromEntries(keys.map((k) => [k, row[k] ?? null]));
 
 // ---------------------------------------------------------------------------
 // What each editor saves
@@ -275,14 +357,20 @@ export function ideaRow(form: import("./types.ts").IdeaDraft): Row {
 /** A new idea becomes a row once it has a title. */
 export const ideaReady = (form: { title?: string | null }): boolean => Boolean(form.title?.trim());
 
-/** An idea's title is never saved empty: the old one stays until a new one is typed. */
-export const ideaHold = (row: Row): Record<string, string> =>
-  (row.title ? {} : { title: "Your title can't be empty, so the old one is kept." });
 
 /** Why a link can't be saved yet (it is half typed), or null when it can (or the box is empty). */
 export function linkHold(link: string | null | undefined): string | null {
   const v = (link ?? "").trim();
   return v && !/^https?:\/\//i.test(v) ? "The link should start with https://, so it isn't saved yet." : null;
+}
+
+/** An idea's title is never saved empty (the old one stays until a new one is typed), and a half-typed link waits. */
+export function ideaHold(row: Row): Record<string, string> {
+  const link = linkHold(row.inspiration_url as string | null | undefined);
+  return {
+    ...(row.title ? {} : { title: "Your title can't be empty, so the old one is kept." }),
+    ...(link ? { inspiration_url: link } : {}),
+  };
 }
 
 /** What an editor holds of its saver. */
@@ -292,8 +380,8 @@ export interface Autosave<F> {
   change(form: F): void;
   /** Save now. True when everything that can be saved is saved. */
   flush(): Promise<boolean>;
-  /** Newer saved text, swapped in only while the owner has not typed yet. */
-  reset(form: F): boolean;
+  /** Lets go of something new that can't be made yet: the owner chose not to keep it. */
+  discard(): void;
   /** The row's id: null for a new form until it has been made. */
   readonly id: string | null;
   readonly savedAny: boolean;
@@ -307,7 +395,7 @@ export function autosaveView<F>(saver: Autosaver<F>, state: SaveState): Autosave
     state,
     change: (form) => saver.change(form),
     flush: () => saver.flush(),
-    reset: (form) => saver.reset(form),
+    discard: () => saver.discard(),
     get id() { return saver.id; },
     get savedAny() { return saver.savedAny; },
     get touched() { return saver.touched; },
@@ -317,10 +405,10 @@ export function autosaveView<F>(saver: Autosaver<F>, state: SaveState): Autosave
 
 /**
  * What to ask before an editor closes, or null to close at once: a new one with writing that can't be made
- * yet would be lost, and something held back (an emptied title, a half-typed link) would stay as it was.
+ * yet would not be kept, and something held back (an emptied title, a half-typed link) would stay as it was.
  */
-export function askBeforeClosing(s: { id: string | null; blocked: boolean; state: SaveState }, needs: string): string | null {
-  if (s.id === null && s.blocked) return `${needs} Close without keeping it?`;
+export function askBeforeClosing(s: { id: string | null; blocked: boolean; state: SaveState }): string | null {
+  if (s.id === null && s.blocked) return `${s.state.needs ?? "This isn't saved yet."} Close without keeping it?`;
   if (s.state.held) return `${s.state.held} Close anyway?`;
   return null;
 }

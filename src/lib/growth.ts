@@ -2,7 +2,7 @@
 // long videos, and the planner: the reads, the writes and the sums behind them.
 
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, fail } from "./api.ts";
+import { fail, withUnsaved } from "./api.ts";
 import { parseNote } from "./notes.ts";
 import { median } from "./stats.ts";
 import { supabase } from "./supabase.ts";
@@ -90,22 +90,7 @@ const TEST = "id, video_id, kind, what, why, started_on, ended_on, ctr_before, c
 export async function getGoals(): Promise<Goal[]> {
   const { data, error } = await supabase.from("yt_goals").select(GOAL).is("trashed_at", null).order("created_at").limit(200);
   fail(error);
-  return (data ?? []) as unknown as Goal[];
-}
-
-/** Saves a goal and gives back its id (a new goal's, once it has one). */
-export async function saveGoal(draft: GoalDraft): Promise<string> {
-  const { id, created_at: _created, ...fields } = draft;
-  if (!fields.title.trim()) throw new ApiError("Give the goal a name first.", "bad_request");
-  const clean = { ...fields, title: fields.title.trim() };
-  if (id) {
-    const { error } = await supabase.from("yt_goals").update(clean).eq("id", id);
-    fail(error);
-    return id;
-  }
-  const { data, error } = await supabase.from("yt_goals").insert(clean).select("id");
-  fail(error);
-  return String(data?.[0]?.id ?? "");
+  return withUnsaved("yt_goals", (data ?? []) as unknown as Goal[]);
 }
 
 export async function patchGoal(id: string, fields: { done_at?: string | null; trashed_at?: string | null; notes?: string | null; plan?: string | null }): Promise<void> {
@@ -116,17 +101,7 @@ export async function patchGoal(id: string, fields: { done_at?: string | null; t
 export async function getTests(): Promise<Test[]> {
   const { data, error } = await supabase.from("yt_tests").select(TEST).is("trashed_at", null).order("started_on", { ascending: false }).limit(300);
   fail(error);
-  return (data ?? []) as unknown as Test[];
-}
-
-export async function saveTest(draft: TestDraft): Promise<void> {
-  const { id, created_at: _created, ...fields } = draft;
-  if (!fields.what.trim()) throw new ApiError("Say what you are testing first.", "bad_request");
-  const clean = { ...fields, what: fields.what.trim() };
-  const { error } = id
-    ? await supabase.from("yt_tests").update(clean).eq("id", id)
-    : await supabase.from("yt_tests").insert(clean);
-  fail(error);
+  return withUnsaved("yt_tests", (data ?? []) as unknown as Test[]);
 }
 
 export async function trashTest(id: string): Promise<void> {

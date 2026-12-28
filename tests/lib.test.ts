@@ -563,7 +563,7 @@ describe("growth", () => {
   });
 
   it("lays out the notebook: videos being made, then each game as a chapter, then notes a page per heading", async () => {
-    const { buildNotebook, notePages, withNotePart, findPage, videoPages, pageOfPlace, noteName, tocMatches } = await import("../src/lib/notebook.ts");
+    const { buildNotebook, notePages, openPart, findPage, videoPages, pageOfPlace, noteName, tocMatches } = await import("../src/lib/notebook.ts");
     const idea = (id: string, over: object) => ({ id, title: id, format: "long", status: "idea", picked_at: null, topic: null, priority: 2, sort_order: 0, target_date: null, ...over }) as never;
     const ideas = [
       idea("er1", { topic: "Elden Ring", sort_order: 1 }), idea("er2", { topic: "Elden Ring", sort_order: 2, format: "short" }), idea("cup", { topic: "Cuphead" }),
@@ -604,9 +604,9 @@ describe("growth", () => {
     expect(notePages(drive)[1]).toEqual({ heading: "The goal is to have fun", body: "- It's just about starting", part: 1 });
     expect(notePages({ id: "x", source: null, text: "- just a bullet\n\n- another" })).toEqual([{ heading: "A line to remember", body: "- just a bullet\n\n- another", part: null }]);
     // Ticking a box on a part's page changes only that part of the note.
-    const ticked = withNotePart(drive.text, 0, "- [x] Look at Witcher 3");
+    const ticked = openPart(drive.text, 0).whole("- [x] Look at Witcher 3");
     expect(ticked).toBe(drive.text.replace("- [ ] Look at Witcher 3", "- [x] Look at Witcher 3"));
-    expect(withNotePart("whole", null, "new")).toBe("new");
+    expect(openPart("whole", null).whole("new")).toBe("new");
   });
 
   it("writes each video's plan in the order it is made, ticked by what is already done", async () => {

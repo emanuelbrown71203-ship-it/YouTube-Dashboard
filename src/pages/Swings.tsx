@@ -10,7 +10,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type TouchEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loading, useToast } from "../components/ui.tsx";
-import { addSwing, getSwings, saveIdea } from "../lib/api.ts";
+import { addSwing, getSwings, saveFields, saveIdea } from "../lib/api.ts";
 import { keys, useIdeas } from "../lib/hooks.ts";
 import {
   bestScore, doneOn, localDay, nextSwing, parseSwings, pickUpgrade, streak, swingHint, type SwingKind, type SwingPart, type SwingRow, timeLeft, upgradeChange, upgradeOf,
@@ -424,7 +424,12 @@ function UpgradeSwing(props: {
       // The old title is kept as an option, so nothing the owner wrote is lost. What the upgrade changed is
       // kept on the swing itself, not written into the idea's notes (those are the owner's own words).
       const options = renamed ? [it.title, ...(it.title_options ?? []).filter((o) => o !== it.title && o !== newTitle)].slice(0, 5) : it.title_options ?? [];
-      await saveIdea({ id: it.id, title: renamed ? newTitle : it.title, title_options: options, ...(moved ? { topic: newGame || null } : {}) });
+      // Only what the upgrade changed: a hook or a stage changed elsewhere meanwhile stays as it is.
+      await saveFields(
+        "yt_ideas", it.id,
+        { ...(renamed ? { title: newTitle, title_options: options } : {}), ...(moved ? { topic: newGame || null } : {}) },
+        { title: it.title, title_options: it.title_options, topic: it.topic },
+      );
       await addSwing({ day: props.today, kind: "upgrade", idea_id: it.id, levers: names, ...upgradeChange(it.title, newTitle, it.topic, newGame || null) });
       props.onSaved();
       setUpgraded({

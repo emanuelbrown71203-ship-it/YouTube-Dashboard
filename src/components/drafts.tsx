@@ -37,6 +37,9 @@ export function DraftsProvider(props: {
   // Held drafts get a stand-in id and the moment they were written, so they show like saved ones.
   const born = useRef(new Map<NewDraft, string>());
   const pending = props.pending ?? [];
+  // Claude can take a while: by the time a draft comes back the idea may have been made. Read these when it does.
+  const now = useRef({ of, pending, onPending: props.onPending });
+  now.current = { of, pending, onPending: props.onPending };
   const drafts = useMemo(() => {
     const held = pending.map((p, i): Draft => {
       if (!born.current.has(p)) born.current.set(p, new Date().toISOString());
@@ -47,11 +50,12 @@ export function DraftsProvider(props: {
   const scope: Scope = {
     drafts,
     keep: async (rows) => {
-      if (!of) {
-        props.onPending?.([...rows, ...pending]);
+      const { of: saved, pending: held, onPending } = now.current;
+      if (!saved) {
+        onPending?.([...rows, ...held]);
         return;
       }
-      await addDrafts(rows.map((r) => ({ ...r, ...of })));
+      await addDrafts(rows.map((r) => ({ ...r, ...saved })));
       await queryClient.invalidateQueries({ queryKey: draftsKey });
     },
     trash: async (draft) => {

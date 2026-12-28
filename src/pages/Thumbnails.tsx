@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ClipboardEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Drawer, ErrorNote, Icon, Loading, Mult, Segmented, useNear, useToast } from "../components/ui.tsx";
 import {
-  addIdeaRef, findOutsideThumbs, saveFields, getIdeaCheckVideos, getIdeaRefs, getThumbGallery, type IdeaRef, lookupVideo, patchIdeaRef,
+  addIdeaRef, findOutsideThumbs, getIdeaCheckVideos, getIdeaRefs, getThumbGallery, type IdeaRef, lookupVideo, patchIdeaRef, savesTo,
 } from "../lib/api.ts";
 import { bigEnough, MIN_OUTLIER_VIEWS, minOutlierViews } from "../../supabase/functions/yt-api/scoring.ts";
 import { setPendingIdea } from "../lib/draft.ts";
@@ -30,13 +30,13 @@ export const useIdeaRefs = () => useQuery({ queryKey: refsKey, queryFn: getIdeaR
 function RefNote(props: { id: string; note: string | null; label: string }) {
   const queryClient = useQueryClient();
   const [value, setValue] = useState(props.note ?? "");
+  // The list these came from was just read, so opening one does not read it again.
+  const { fresh: _fresh, ...saves } = savesTo("yt_idea_refs", (id, fields) => {
+    queryClient.setQueryData<IdeaRef[]>(refsKey, (list) => list?.map((r) => (r.id === id ? { ...r, ...fields } as IdeaRef : r)));
+  });
   const saver = useAutosave<string>({
-    row: (v) => ({ note: v.trim() || null }),
-    patch: async (id, fields, base) => {
-      await saveFields("yt_idea_refs", id, fields, base);
-      queryClient.setQueryData<IdeaRef[]>(refsKey, (list) => list?.map((r) => (r.id === id ? { ...r, ...fields } as IdeaRef : r)));
-    },
-  }, { id: props.id, form: props.note ?? "" });
+    ...saves, row: (v) => ({ note: v.trim() || null }), apply: (_v, fields) => String(fields.note ?? ""),
+  }, { id: props.id, form: props.note ?? "" }, (fields) => setValue(String(fields.note ?? "")));
   const failed = saver.state.status === "failed";
   return (
     <>
@@ -404,18 +404,22 @@ export function IdeaRefs(props: { idea: IdeaDraft; onPending: (refs: RefInput[])
   const pending = props.idea.pending_refs ?? [];
   const list: Listed[] = [...saved, ...pending];
   const have = new Set(list.map((r) => r.video_id).filter((v): v is string => Boolean(v)));
+  // A picture can take a moment to be framed: by then a new idea may have been made. Read these when it is.
+  const now = useRef({ id: props.idea.id, pending, onPending: props.onPending });
+  now.current = { id: props.idea.id, pending, onPending: props.onPending };
   const reload = () => queryClient.invalidateQueries({ queryKey: refsKey });
   const add = async (ref: RefInput) => {
     if (ref.video_id && have.has(ref.video_id)) return;
-    if (props.idea.id) {
-      const id = await addIdeaRef(props.idea.id, ref);
+    const { id: ideaId, pending: held, onPending } = now.current;
+    if (ideaId) {
+      const id = await addIdeaRef(ideaId, ref);
       // The picture was just made here: no need to fetch it back.
       if (id && ref.image && ref.image_small) {
         queryClient.setQueryData(pictureKey(id, "small"), ref.image_small);
         queryClient.setQueryData(pictureKey(id, "large"), ref.image);
       }
       await reload();
-    } else props.onPending([...pending, ref]);
+    } else onPending([...held, ref]);
   };
   const choose = (files: File[]) => {
     if (files.length) setQueue((q) => ({ files: [...q.files, ...files], total: q.files.length ? q.total + files.length : files.length }));

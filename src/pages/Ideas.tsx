@@ -19,13 +19,13 @@ import { lengthRule } from "../lib/emotions.ts";
 import { byNewest, orderSections } from "../lib/ideaOrder.ts";
 import { IdeaRefs, RefStrip, useIdeaRefs } from "./Thumbnails.tsx";
 import { addIdeaRef } from "../lib/api.ts";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { SaveStatus, useAutosave } from "../components/autosave.tsx";
-import { askBeforeClosing, ideaHold, ideaReady, ideaRow } from "../lib/autosave.ts";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { SaveStatus, useAutosaveForm, useCloseSaving, useSaveNow } from "../components/autosave.tsx";
+import { ideaHold, ideaReady, ideaRow, type Row } from "../lib/autosave.ts";
 import { ClaudeDraft, draftsKey, DraftsProvider, keepPendingDrafts } from "../components/drafts.tsx";
 import { NotesBox } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Icon, Loading, Mult, Segmented, useToast } from "../components/ui.tsx";
-import { getIdea, saveFields, saveIdea, setIdeaTrashed } from "../lib/api.ts";
+import { getIdea, newDrafts, saveIdea, savesTo, setIdeaTrashed } from "../lib/api.ts";
 import { takePendingIdea } from "../lib/draft.ts";
 import { compact, day } from "../lib/format.ts";
 import { keys, useIdeas, useSavedVideos, useVideos } from "../lib/hooks.ts";
@@ -195,26 +195,19 @@ export function Ideas() {
     setBusy(false);
   };
 
+  const saveNow = useSaveNow<Idea>("yt_ideas", keys.ideas);
   const advance = async (idea: Idea) => {
     const to = next(idea.status);
     if (!to) return;
-    try {
-      await saveIdea({ id: idea.id, title: idea.title, status: to.key, picked_at: idea.picked_at ?? new Date().toISOString() });
-      await reload();
-      toast(`Moved to ${to.label}.`, { action: { label: "Undo", run: () => void saveIdea({ id: idea.id, title: idea.title, status: idea.status, picked_at: idea.picked_at }).then(reload) } });
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not move the idea.", { error: true });
+    if (await saveNow(idea.id, { status: to.key, picked_at: idea.picked_at ?? new Date().toISOString() })) {
+      toast(`Moved to ${to.label}.`, { action: { label: "Undo", run: () => void saveNow(idea.id, { status: idea.status, picked_at: idea.picked_at }) } });
     }
   };
 
   /** Puts an idea on the production board, or takes a not-yet-started one back off it. */
   const pick = async (idea: Idea, on: boolean) => {
-    try {
-      await saveIdea({ id: idea.id, title: idea.title, picked_at: on ? new Date().toISOString() : null });
-      await reload();
-      toast(on ? "On your production board, under To make." : "Back to just an idea.", { action: { label: "Undo", run: () => void saveIdea({ id: idea.id, title: idea.title, picked_at: idea.picked_at }).then(reload) } });
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not change the idea.", { error: true });
+    if (await saveNow(idea.id, { picked_at: on ? new Date().toISOString() : null })) {
+      toast(on ? "On your production board, under To make." : "Back to just an idea.", { action: { label: "Undo", run: () => void saveNow(idea.id, { picked_at: idea.picked_at }) } });
     }
   };
 
@@ -421,72 +414,69 @@ export function Ideas() {
 }
 
 export const blankIdea = blank;
+/** Nothing in it yet: a New idea opens on a draft left on this device instead, when there is one. */
+const blankDraft = (f: IdeaDraft) => !f.parent_id && !f.inspiration_video_id && !f.pending_refs?.length && !f.pending_drafts?.length && !f.title_options?.length
+  && [f.title, f.hook, f.concept, f.outline, f.thumbnail_concept, f.notes, f.inspiration_url, f.target_keyword].every((v) => !v?.trim());
 
 export function IdeaEditor(props: {
   draft: IdeaDraft; games: string[]; start?: Place | null; onClose: () => void; onChanged: () => Promise<void>; onOpen: (draft: IdeaDraft) => void;
-  /** Told the idea as it was saved (the notebook turns to a new idea's first page). */
-  onSaved?: (idea: Idea) => void;
+  /** Told a new idea's id once it is made (the notebook turns to a new idea's first page). */
+  onSaved?: (id: string) => void;
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const refsAll = useIdeaRefs();
   const videos = useVideos();
   const saved = useSavedVideos();
-  const [form, setForm] = useState<IdeaDraft>(props.draft);
-  // The form as it stands, for the saver, which runs between renders.
-  const formRef = useRef(form);
-  /** The idea, once this editor made it (a new idea is made as soon as it has a title). */
-  const made = useRef<Idea | null>(null);
-  const saver = useAutosave<IdeaDraft>({
+  const closeSaving = useCloseSaving();
+  const saves = savesTo("yt_ideas", (id, fields) => queryClient.setQueryData<Idea[]>(keys.ideas, (list) => list?.map((i) => (i.id === id ? { ...i, ...fields } as Idea : i))));
+  const { form, formRef, update: change, show: shown, saver } = useAutosaveForm<IdeaDraft>({
+    ...saves,
+    ...newDrafts<IdeaDraft>("yt_ideas", blankDraft, (f) => ({ ...f, pending_refs: (f.pending_refs ?? []).filter((r) => !r.image) })),
     row: ideaRow,
     hold: ideaHold,
     ready: ideaReady,
-    create: async (row) => {
-      const before = formRef.current;
-      const idea = await saveIdea(row as unknown as IdeaDraft);
-      made.current = idea;
-      queryClient.setQueryData<Idea[]>(keys.ideas, (list) => (list ? [...list, idea] : list));
-      // References and Claude's drafts picked before the idea existed are kept with it now. The idea is made
-      // either way: a failure here must not make it again.
-      const refs = before.pending_refs ?? [], drafts = before.pending_drafts ?? [];
-      try {
-        for (const ref of refs) await addIdeaRef(idea.id, ref);
-        if (refs.length) await queryClient.invalidateQueries({ queryKey: ["idea-refs"] });
-        if (drafts.length) {
-          await keepPendingDrafts(drafts, { idea_id: idea.id });
-          await queryClient.invalidateQueries({ queryKey: draftsKey });
-        }
-      } catch (err) {
-        toast(`The idea is saved, but ${err instanceof Error ? err.message.replace(/\.$/, "") : "a reference or draft could not be kept"}. Add it again.`, { error: true });
-      }
-      const next = {
-        ...formRef.current, id: idea.id,
-        pending_refs: (formRef.current.pending_refs ?? []).filter((r) => !refs.includes(r)),
-        pending_drafts: (formRef.current.pending_drafts ?? []).filter((d) => !drafts.includes(d)),
-      };
-      formRef.current = next;
-      setForm(next);
-      return idea.id;
+    needs: "Give the idea a title to save it.",
+    create: async (id, row) => {
+      const done = await saves.create(id, row);
+      await keepPending(id);
+      // On the board at once, without fetching the whole list again.
+      getIdea(id).then((idea) => {
+        if (idea) queryClient.setQueryData<Idea[]>(keys.ideas, (list) => (list && !list.some((i) => i.id === id) ? [...list, idea] : list));
+      }, () => { /* the list is read again when the editor closes */ });
+      return done;
     },
-    patch: async (id, fields, base) => {
-      await saveFields("yt_ideas", id, fields, base);
-      queryClient.setQueryData<Idea[]>(keys.ideas, (list) => list?.map((i) => (i.id === id ? { ...i, ...fields } as Idea : i)));
+    fresh: async (id) => {
+      const idea = await getIdea(id);
+      // The AI's readings are the server's to write: shown as they are now, never saved from here.
+      if (idea) shown({ template_check: idea.template_check, template_checked_at: idea.template_checked_at, intro_check: idea.intro_check, intro_checked_at: idea.intro_checked_at, title_check: idea.title_check, script_check: idea.script_check });
+      return idea as Row | null;
     },
   }, { id: props.draft.id ?? null, form: props.draft });
+  /**
+   * References and Claude's drafts picked before the idea existed are kept with it once it does, whenever they
+   * arrive. The idea is made either way: a failure here must not make it again.
+   */
+  const keepPending = async (id: string) => {
+    const refs = formRef.current.pending_refs ?? [], drafts = formRef.current.pending_drafts ?? [];
+    if (!refs.length && !drafts.length) return;
+    shown({ pending_refs: [], pending_drafts: [] });
+    try {
+      for (const ref of refs) await addIdeaRef(id, ref);
+      if (refs.length) await queryClient.invalidateQueries({ queryKey: ["idea-refs"] });
+      if (drafts.length) {
+        await keepPendingDrafts(drafts, { idea_id: id });
+        await queryClient.invalidateQueries({ queryKey: draftsKey });
+      }
+    } catch (err) {
+      toast(`The idea is saved, but ${err instanceof Error ? err.message.replace(/\.$/, "") : "a reference or draft could not be kept"}. Add it again.`, { error: true });
+    }
+  };
+  useEffect(() => {
+    if (form.id && (form.pending_refs?.length || form.pending_drafts?.length)) void keepPending(form.id);
+  }, [form.id, form.pending_refs, form.pending_drafts]);
   // Changes not saved yet (the AI checks and scores wait for them).
   const dirty = !form.id || saver.state.status === "waiting" || saver.state.status === "saving" || saver.state.status === "failed";
-  // An idea opens on what another device saved since this one last looked, before the owner types.
-  useEffect(() => {
-    if (!props.draft.id) return;
-    let live = true;
-    getIdea(props.draft.id).then((fresh) => {
-      if (!live || !fresh) return;
-      const next = { ...fresh } as IdeaDraft;
-      if (saver.reset(next)) { formRef.current = next; setForm(next); }
-    }, () => { /* offline: what this device has */ });
-    return () => { live = false; };
-    // Once, when the editor opens.
-  }, []);
   // The one next step for a video being made, and the part of the editor it is done in. Opened from
   // "Do it" on Making now, that part starts open; "Go" opens it and scrolls to it.
   const counts = usePieceCounts();
@@ -499,17 +489,9 @@ export function IdeaEditor(props: {
     const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
     const before = formRef.current as Record<string, unknown>;
     if (Object.entries(patch).every(([k, v]) => JSON.stringify(v) === JSON.stringify(before[k]) || (empty(v) && empty(before[k])))) return;
-    const next = { ...formRef.current, ...patch };
-    formRef.current = next;
-    setForm(next);
-    saver.change(next);
+    change(patch);
   };
   const set = <K extends keyof IdeaDraft>(key: K, value: IdeaDraft[K]) => update({ [key]: value } as Partial<IdeaDraft>);
-  /** Shows a reading the server just stored (a score): nothing to save. */
-  const shown = (patch: Partial<IdeaDraft>) => {
-    formRef.current = { ...formRef.current, ...patch };
-    setForm(formRef.current);
-  };
   const text = (key: "hook" | "concept" | "outline" | "thumbnail_concept" | "target_keyword" | "inspiration_url" | "notes") =>
     ({ value: form[key] ?? "", onChange: (e: { target: { value: string } }) => set(key, e.target.value || null) });
 
@@ -518,18 +500,13 @@ export function IdeaEditor(props: {
    * (from Research, a creator's hit) and was not touched is kept on Done, and asked about on the X.
    */
   const finish = async (kept: boolean) => {
-    const ask = askBeforeClosing(saver, "Give the idea a title to keep it.");
-    if (ask && !window.confirm(ask)) return;
     if (saver.id === null && !saver.touched && ideaReady(formRef.current) && (kept || window.confirm("Keep this idea?"))) saver.change(formRef.current);
-    if (!(await saver.flush())) {
-      const lost = saver.id === null;
-      if (!window.confirm(lost
-        ? "This idea isn't saved: there's no connection. Close it anyway? It will be lost."
-        : "Not saved yet: there's no connection. Close anyway? Your writing stays on this device and saves when you're back online.")) return;
-    }
+    const isNew = !props.draft.id;
+    if (!(await closeSaving(saver))) return;
     if (saver.savedAny) {
+      if (saver.id) await keepPending(saver.id);
       await props.onChanged();
-      if (made.current) props.onSaved?.(made.current);
+      if (isNew && saver.id) props.onSaved?.(saver.id);
     }
     props.onClose();
   };

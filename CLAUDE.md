@@ -519,23 +519,42 @@ free and the owner has said to use them whenever a score needs them.
   thumbnail reference) saves a second after they stop typing, and at once
   when it closes, the page turns or the app goes to the background. The
   button is "Done", never "Save", there is no Cancel, and a small line
-  says "Saving…", "Saved" or "Not saved yet. Trying again…" (`SaveStatus`),
-  with no toast. How it works: `Autosaver` in `src/lib/autosave.ts` (sends
-  only the fields that changed, one save at a time, retries every 5
-  seconds), used through `useAutosave` and `useAutosaveForm` in
-  `src/components/autosave.tsx`, writing with `saveFields` in
-  `src/lib/api.ts`. Each unsaved field is also kept on the device
-  (`yt-unsaved:` in localStorage) and goes up when the app next opens or
-  the connection returns, unless newer text was saved elsewhere first. A
-  new idea becomes a row once it has a title (a goal once it has a number
+  says "Saving…", "Saved", what is still missing ("Give the idea a title to
+  save it.") or "Not saved yet. Trying again…" (`SaveStatus`), with no toast.
+  How it works: `Autosaver` in `src/lib/autosave.ts` (sends only the fields
+  that changed, one save at a time, retries every 5 seconds), used through
+  `useAutosave` and `useAutosaveForm` in `src/components/autosave.tsx`, with
+  `savesTo` in `src/lib/api.ts` saying how a table saves. Every save goes out
+  through one `Outbox` (`src/lib/outbox.ts`): each key typed is written to
+  the device first (`yt-unsaved:` in localStorage) and taken off once it is
+  saved. A save reads what the database holds before it writes. When another
+  device changed the same box meanwhile, both versions are kept, line by line
+  (`mergeText`, for the fields in `WRITING`); a title, a link or a name is
+  one value, so the one just typed wins, and one left over from being offline
+  gives way to a newer one and a toast says what theirs said. Never write one
+  of these fields around the outbox: ticks, stages, dates and added lines use
+  `useSaveNow`, which sends only what changed (sending the title along once
+  put an old title back). A box opens on what still waits on the device, then
+  brings in newer saved text when it opens and when the owner comes back to
+  the app; the cursor stays where they are typing (`caretAfter`). What could
+  not be sent goes up when the app opens, the connection or the owner comes
+  back, and every half minute.
+  A new idea becomes a row once it has a title (a goal once it has a number
   or a name, a test once it has a video and what, a template or script once
-  it has a name and a body): made once, and never from a filled-in form
-  the owner did not touch. A title, a line, a template or a script is never
-  saved empty and a half-typed link is held back: the line says why, and
-  closing asks. A save updates the list on screen instead of fetching it
-  again (they watch the Supabase quota); the list refreshes once on
-  closing. Settings, the quick-add boxes and the swings keep their buttons.
-  Give any new writing box the same.
+  it has a name and a body), under an id chosen in the browser, so it is made
+  once even when an answer is lost, and never from a filled-in form the owner
+  did not touch. Until then it is kept on the device, and the next New of its
+  kind opens on it. What Claude or a reference search brings back while it is
+  being made is kept with it (read the id and the waiting list when the
+  answer arrives, not when it was asked for). A title, a line, a template or
+  a script is never saved empty and a half-typed link is held back: the line
+  says why, and closing asks. Closing with no connection does not ask: a
+  short message says it is kept on the device. A line written in parts keeps
+  its pages as they were while its box is open (`openPart`), because a blank
+  line typed in it would start a new part. A save updates the list on screen
+  instead of fetching it again (they watch the Supabase quota); the list
+  refreshes once on closing. Settings, the quick-add boxes and the swings
+  keep their buttons. Give any new writing box the same.
 - **Claude never writes in the owner's boxes.** Everything an AI helper or
   Claude writes for an idea or a goal (the script starter, the intro maker, the title helper,
   "Draft a plan", a kept suggestion's pitch and titles, the connector) is

@@ -5,9 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Icon, Loading, useToast } from "../components/ui.tsx";
-import { fail, insertRow, saveFields } from "../lib/api.ts";
+import { fail, newDrafts, savesTo, withUnsaved } from "../lib/api.ts";
 import { linkHold } from "../lib/autosave.ts";
-import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
+import { SaveStatus, useAutosaveForm, useCloseSaving } from "../components/autosave.tsx";
 import { ago, multiple, whole } from "../lib/format.ts";
 import { useVideos } from "../lib/hooks.ts";
 import { guessVideo, scriptVideos } from "../lib/scriptMatch.ts";
@@ -34,7 +34,7 @@ const MAX_LENGTH = 60000;
 async function getScripts(): Promise<Script[]> {
   const { data, error } = await supabase.from("yt_scripts").select(COLUMNS).is("trashed_at", null).order("created_at", { ascending: false }).limit(200);
   fail(error);
-  return (data ?? []) as unknown as Script[];
+  return withUnsaved("yt_scripts", (data ?? []) as unknown as Script[]);
 }
 
 async function binScript(id: string): Promise<void> {
@@ -133,7 +133,11 @@ function ScriptReader(props: { script: Script; onClose: () => void; onEdit: () =
 
 function ScriptEditor(props: { draft: ScriptDraft; onClose: () => void; onSaved: () => void }) {
   const videos = useVideos();
-  const { form, formRef, set, update, saver } = useAutosaveForm<ScriptDraft>({
+  const queryClient = useQueryClient();
+  const closeSaving = useCloseSaving();
+  const { form, set, saver } = useAutosaveForm<ScriptDraft>({
+    ...savesTo("yt_scripts", (id, fields) => queryClient.setQueryData<Script[]>(scriptsKey, (list) => list?.map((s) => (s.id === id ? { ...s, ...fields } as Script : s)))),
+    ...newDrafts<ScriptDraft>("yt_scripts", (f) => !f.title.trim() && !f.body.trim()),
     row: (f) => ({
       title: f.title.trim(), body: f.body.trim().slice(0, MAX_LENGTH), topic: f.topic?.trim() || null,
       source_url: f.source_url?.trim() || null, video_id: f.video_id || null,
@@ -147,16 +151,10 @@ function ScriptEditor(props: { draft: ScriptDraft; onClose: () => void; onSaved:
       };
     },
     ready: (f) => Boolean(f.title.trim() && f.body.trim()),
-    create: async (row) => {
-      const id = await insertRow("yt_scripts", row);
-      formRef.current = { ...formRef.current, id };
-      update({ id });
-      return id;
-    },
-    patch: (id, fields, base) => saveFields("yt_scripts", id, fields, base),
+    needs: "Say what it was for and paste the script to save it.",
   }, { id: props.draft.id ?? null, form: props.draft });
   const close = async () => {
-    if (!(await closeSaving(saver, "Say what it was for and paste the script to keep it."))) return;
+    if (!(await closeSaving(saver))) return;
     if (saver.savedAny) props.onSaved(); else props.onClose();
   };
   return (

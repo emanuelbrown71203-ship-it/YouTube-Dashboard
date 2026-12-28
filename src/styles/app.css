@@ -1181,3 +1181,4 @@ button.nb-step { cursor: pointer; }
 .save-status.warn { color: var(--bad); }
 .drawer-foot .save-status, .save-row .save-status { flex: 1; min-width: 0; }
 .save-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.drawer-foot .save-row { flex: 1 1 auto; justify-content: flex-end; }

@@ -5,7 +5,8 @@ import { type IntroPartKey, MIN_OUTLIER_VIEWS } from "../../supabase/functions/y
 import type { Database, Json } from "./database.types.ts";
 import type { Draft, DraftPart, IntroItem, NewDraft } from "./drafts.ts";
 import type { Emotion } from "./emotions.ts";
-import { ideaRow, type KeyStore, type Row, dropLocal, keepLocal, resumeLocal } from "./autosave.ts";
+import { ideaRow, type Row } from "./autosave.ts";
+import { type KeyStore, Outbox, type OutboxDb, type Pushed, roomy } from "./outbox.ts";
 import { FUNCTION_URL, supabase, SUPABASE_KEY } from "./supabase.ts";
 import type {
   Channel, Connection, CreatorVideo, DailyRow, FormatDailyRow, Idea, IdeaDraft, KeywordResponse, KeywordRow, MyFormat,
@@ -370,7 +371,7 @@ export async function getIdeas(): Promise<Idea[]> {
   const { data, error } = await supabase.from("yt_ideas").select(IDEA_COLUMNS)
     .is("trashed_at", null).eq("archived", false).eq("in_suggested", false).order("sort_order").limit(1000);
   fail(error);
-  return (data ?? []) as unknown as Idea[];
+  return withUnsaved("yt_ideas", (data ?? []) as unknown as Idea[]);
 }
 
 /** Ideas the dashboard wrote that are waiting in the Suggested tab, newest first. */
@@ -477,17 +478,39 @@ export async function saveIdea(draft: IdeaDraft): Promise<Idea> {
 
 /** The tables the owner writes in. Autosave writes them field by field, so two devices never wipe each other's parts. */
 export type AutosaveTable = "yt_ideas" | "yt_goals" | "yt_tests" | "yt_notes" | "yt_templates" | "yt_scripts" | "yt_idea_refs";
-const AUTOSAVE_TABLES: string[] = ["yt_ideas", "yt_goals", "yt_tests", "yt_notes", "yt_templates", "yt_scripts", "yt_idea_refs"];
 
 type Failure = { message: string; code?: string } | null;
 /** One of those tables without the generated column types: each editor names its own fields. */
-const loose = (name: AutosaveTable) => supabase.from(name) as unknown as {
+const loose = (name: string) => supabase.from(name as AutosaveTable) as unknown as {
+  insert(values: Row): { select(columns: string): PromiseLike<{ data: Row[] | null; error: Failure }> };
   update(values: Row): { eq(column: string, value: string): { select(columns: string): PromiseLike<{ data: Row[] | null; error: Failure }> } };
-  select(columns: string): { eq(column: string, value: string): { maybeSingle(): PromiseLike<{ data: Row | null; error: Failure }> } };
+  select(columns: string): { eq(column: string, value: string): { retry(on: boolean): { maybeSingle(): PromiseLike<{ data: Row | null; error: Failure }> } } };
 };
 
-/** This device's storage for unsaved copies, or null where it cannot be used (some private windows). */
-function deviceStore(): KeyStore | null {
+const outboxDb: OutboxDb = {
+  // No quiet retries from the database library: with no connection they hold a save up for seconds, and
+  // autosave tries again by itself.
+  read: async (name, id, fields) => {
+    const { data, error } = await loose(name).select(fields.join(", ")).eq("id", id).retry(false).maybeSingle();
+    fail(error);
+    return data;
+  },
+  write: async (name, id, fields) => {
+    const { data, error } = await loose(name).update(fields).eq("id", id).select("id");
+    fail(error);
+    if (!data?.length) throw new ApiError("That could not be saved. Reload and try again.", "not_saved");
+  },
+  insert: async (name, id, row) => {
+    const { error } = await loose(name).insert({ ...row, id }).select("id");
+    // Already there: an earlier try got through.
+    if (error?.code === "23505") return false;
+    fail(error);
+    return true;
+  },
+};
+
+/** This device's storage, or null where it cannot be used (some private windows). */
+function deviceStorage(): KeyStore | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
   } catch {
@@ -495,67 +518,67 @@ function deviceStore(): KeyStore | null {
   }
 }
 
-async function writeFields(name: AutosaveTable, id: string, fields: Row): Promise<void> {
-  const { data, error } = await loose(name).update(fields).eq("id", id).select("id");
-  fail(error);
-  if (!data?.length) throw new ApiError("That could not be saved. Reload and try again.", "not_saved");
+/** Everything typed here and not saved yet. All autosaves go out through it. */
+const outbox = new Outbox(roomy(deviceStorage()), outboxDb);
+
+/**
+ * Saves fields the owner changed (typing, a tick, a stage). They stay on this device until the save has gone
+ * through, so closing the app or losing the connection loses nothing. `base` is what the screen showed for
+ * them before. Gives back what is saved now: another device's lines are kept too.
+ */
+export function saveFields(name: AutosaveTable, id: string, fields: Row, base: Row): Promise<Pushed> {
+  outbox.keep(name, id, fields, base);
+  return outbox.push(name, id, Object.keys(fields));
 }
 
 /**
- * Saves the fields the owner changed. A copy stays on this device until the save has gone through, so
- * closing the app or losing the connection loses nothing (`resumeUnsaved` sends it later). `base` is what the
- * database held for those fields before.
+ * How a form of this table saves itself (see `AutosaveSpec`). `onSaved` is told each row's fields as they now
+ * are, to update the list on screen without fetching it again.
  */
-/** Makes a row and gives back its id. */
-export async function insertRow(name: AutosaveTable, fields: Row): Promise<string> {
-  const { data, error } = await (supabase.from(name) as unknown as {
-    insert(v: Row): { select(c: string): PromiseLike<{ data: { id: string }[] | null; error: { message: string; code?: string } | null }> };
-  }).insert(fields).select("id");
-  fail(error);
-  const id = data?.[0]?.id;
-  if (!id) throw new ApiError("That could not be saved. Reload and try again.", "bad_request");
-  return id;
+export function savesTo(name: AutosaveTable, onSaved?: (id: string, fields: Row) => void) {
+  return {
+    keep: (id: string, fields: Row, base: Row) => outbox.keep(name, id, fields, base),
+    keepNew: (id: string, row: Row | null) => outbox.keepNew(name, id, row),
+    unsaved: (id: string) => outbox.unsaved(name, id),
+    busy: (id: string) => outbox.busy(name, id),
+    fresh: (id: string, fields: string[]) => outbox.inTurn(name, id, () => outboxDb.read(name, id, fields)),
+    create: (id: string, row: Row) => {
+      outbox.keepNew(name, id, row);
+      return outbox.push(name, id);
+    },
+    patch: async (id: string, fields: Row, base: Row) => {
+      try {
+        const done = await saveFields(name, id, fields, base);
+        onSaved?.(id, done.saved);
+        return done;
+      } catch (err) {
+        // The list shows what was typed all the same: it is on this device.
+        onSaved?.(id, fields);
+        throw err;
+      }
+    },
+  };
 }
 
-export async function saveFields(name: AutosaveTable, id: string, fields: Row, base: Row): Promise<void> {
-  const store = deviceStore();
-  try {
-    if (store) keepLocal(store, name, id, fields, base);
-  } catch {
-    // The device's storage is full: the save still goes.
-  }
-  await writeFields(name, id, fields);
-  try {
-    if (store) dropLocal(store, name, id, fields);
-  } catch {
-    // Left for resumeUnsaved, which sees it is already saved.
-  }
-}
+/** A new form that can't be made yet is kept on this device, and the next blank one of its kind opens on it. */
+export const newDrafts = <F extends object>(name: AutosaveTable, blank: (form: F) => boolean, trim: (form: F) => F = (f) => f) => ({
+  draft: (form: F) => (blank(form) ? outbox.draft<F>(name) : null),
+  keepDraft: (form: F | null) => outbox.keepDraft(name, form && trim(form)),
+});
 
-/** One field of one row as saved now (undefined when the row is not there). */
-export async function readField(name: AutosaveTable, id: string, field: string): Promise<unknown> {
-  const { data, error } = await loose(name).select(field).eq("id", id).maybeSingle();
-  fail(error);
-  return data ? data[field] ?? null : undefined;
-}
+/** Rows as saved, with what is still waiting on this device on top. */
+export const withUnsaved = <T extends { id: string }>(name: AutosaveTable, rows: T[]): T[] => outbox.overlay(name, rows);
 
-/** Sends what was typed on this device but not saved (the app was closed, or offline). Gives back how many went up. */
-export async function resumeUnsaved(): Promise<number> {
-  const store = deviceStore();
-  if (!store) return 0;
-  const known = (t: string): t is AutosaveTable => AUTOSAVE_TABLES.includes(t);
-  return resumeLocal(store, {
-    read: async (t, id, field) => (known(t) ? readField(t, id, field) : undefined),
-    write: async (t, id, fields) => { if (known(t)) await writeFields(t, id, fields); },
-  });
-}
+/** Sends what was typed on this device but not saved. `age` leaves what was typed in the last moments alone. */
+export const resumeUnsaved = (age = 0) => outbox.resume(age);
+export const unsavedWaiting = () => outbox.waiting();
 
-/** One idea as saved now (null when it is not there). */
-export async function getIdea(id: string): Promise<Idea | null> {
-  const { data, error } = await supabase.from("yt_ideas").select(IDEA_COLUMNS).eq("id", id).maybeSingle();
+/** One idea as saved now (null when it is not there), after any save of it already on its way. */
+export const getIdea = (id: string): Promise<Idea | null> => outbox.inTurn("yt_ideas", id, async () => {
+  const { data, error } = await supabase.from("yt_ideas").select(IDEA_COLUMNS).eq("id", id).retry(false).maybeSingle();
   fail(error);
   return (data as unknown as Idea | null) ?? null;
-}
+});
 
 export async function setIdeaTrashed(id: string, trashed: boolean): Promise<void> {
   const { error } = await supabase.from("yt_ideas")
@@ -674,7 +697,7 @@ export async function getIdeaRefs(): Promise<IdeaRef[]> {
     .select("id, idea_id, video_id, title, channel_title, channel_subscribers, views, outlier_score, published_at, note, created_at")
     .is("trashed_at", null).order("created_at").limit(2000);
   fail(error);
-  return (data ?? []) as unknown as IdeaRef[];
+  return withUnsaved("yt_idea_refs", (data ?? []) as unknown as IdeaRef[]);
 }
 
 /** Keeps a reference with an idea. Returns its id, or null when that video was already there. */

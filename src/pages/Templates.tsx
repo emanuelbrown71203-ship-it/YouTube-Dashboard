@@ -5,8 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Icon, Loading, Segmented, useToast } from "../components/ui.tsx";
-import { checkIdea, connector, fail, insertRow, type PastedIdea, readPastedIdeas, saveFields, saveIdea, type TemplateCheck } from "../lib/api.ts";
-import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
+import { checkIdea, connector, fail, newDrafts, type PastedIdea, readPastedIdeas, saveIdea, savesTo, type TemplateCheck, withUnsaved } from "../lib/api.ts";
+import { SaveStatus, useAutosaveForm, useCloseSaving, useSaveNow } from "../components/autosave.tsx";
 import { ago } from "../lib/format.ts";
 import { checkCount, plainNote, untickAll } from "../lib/notes.ts";
 import { supabase } from "../lib/supabase.ts";
@@ -37,10 +37,10 @@ const message = (err: unknown) => (err instanceof Error ? err.message : "Somethi
 async function getTemplates(): Promise<Template[]> {
   const { data, error } = await supabase.from("yt_templates").select(COLUMNS).is("trashed_at", null).order("created_at").limit(100);
   fail(error);
-  return (data ?? []) as unknown as Template[];
+  return withUnsaved("yt_templates", (data ?? []) as unknown as Template[]);
 }
 
-async function patchTemplate(id: string, fields: { active?: boolean; trashed_at?: string | null; body?: string }): Promise<void> {
+async function patchTemplate(id: string, fields: { active?: boolean; trashed_at?: string | null }): Promise<void> {
   const { error } = await supabase.from("yt_templates").update(fields).eq("id", id);
   fail(error);
 }
@@ -69,23 +69,21 @@ async function share(title: string, text: string, toast: ReturnType<typeof useTo
 
 function TemplateEditor({ draft, onClose, onSaved }: { draft: TemplateDraft; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
-  const { form, formRef, set, update, saver } = useAutosaveForm<TemplateDraft>({
+  const queryClient = useQueryClient();
+  const closeSaving = useCloseSaving();
+  const { form, set, saver } = useAutosaveForm<TemplateDraft>({
+    ...savesTo("yt_templates", (id, fields) => queryClient.setQueryData<Template[]>(templatesKey, (list) => list?.map((t) => (t.id === id ? { ...t, ...fields } as Template : t)))),
+    ...newDrafts<TemplateDraft>("yt_templates", (f) => !f.name.trim() && !f.body.trim()),
     row: (f) => ({ kind: f.kind, name: f.name.trim(), body: f.body.trim(), active: f.active ?? true }),
     hold: (row): Record<string, string> => ({
       ...(row.name ? {} : { name: "The name can't be empty, so the old one is kept." }),
       ...(row.body ? {} : { body: "The template can't be empty, so the old one is kept." }),
     }),
     ready: (f) => Boolean(f.name.trim() && f.body.trim()),
-    create: async (row) => {
-      const id = await insertRow("yt_templates", row);
-      formRef.current = { ...formRef.current, id };
-      update({ id });
-      return id;
-    },
-    patch: (id, fields, base) => saveFields("yt_templates", id, fields, base),
+    needs: "Give it a name and write it to save it.",
   }, { id: draft.id ?? null, form: draft });
   const close = async () => {
-    if (!(await closeSaving(saver, "Give the template a name and write it to keep it."))) return;
+    if (!(await closeSaving(saver))) return;
     if (saver.savedAny) onSaved();
     onClose();
   };
@@ -143,16 +141,8 @@ export function Templates() {
   const [editing, setEditing] = useState<TemplateDraft | null>(null);
   const reload = () => void queryClient.invalidateQueries({ queryKey: templatesKey });
   // Ticking a box shows at once and is saved behind it; if the save fails the tick is put back.
-  const rewrite = async (id: string, body: string) => {
-    const before = queryClient.getQueryData<Template[]>(templatesKey);
-    queryClient.setQueryData<Template[]>(templatesKey, (list) => (list ?? []).map((x) => (x.id === id ? { ...x, body } : x)));
-    try {
-      await patchTemplate(id, { body });
-    } catch (err) {
-      queryClient.setQueryData(templatesKey, before);
-      toast(message(err), { error: true });
-    }
-  };
+  const saveNow = useSaveNow<Template>("yt_templates", templatesKey);
+  const rewrite = (id: string, body: string) => saveNow(id, { body });
   if (templates.isLoading) return <Loading label="Loading your templates" />;
   if (templates.error) return <ErrorNote error={templates.error} retry={() => void templates.refetch()} />;
   const list = templates.data ?? [];

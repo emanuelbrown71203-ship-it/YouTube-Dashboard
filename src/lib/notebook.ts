@@ -70,19 +70,55 @@ export function noteName(note: NoteLike, parts: number): string {
   return first.length > 70 ? `${first.slice(0, 68).trimEnd()}…` : first;
 }
 
-/** The note's text with one part's points replaced (a box ticked on its page); the whole note when `part` is null. */
-export function withNotePart(text: string, part: number | null, body: string): string {
-  if (part === null) return body;
-  const blocks = blocksOf(text);
-  const heading = blocks[part]?.split("\n")[0] ?? "";
-  blocks[part] = body.trim() ? `${heading}\n${body.trim()}` : heading;
-  return blocks.join("\n\n");
-}
-
-/** The whole line after one of its parts is rewritten, or null when that would leave the line empty (it is binned instead). */
-export function noteSave(text: string, part: number | null, body: string): string | null {
-  const next = withNotePart(text, part, body);
-  return next.trim() ? next : null;
+/**
+ * One part of a line, open for writing. What stands before and after it is set aside when the box opens, so
+ * however often it saves, and whatever is typed (a blank line starts what would read as a new part), the rest
+ * of the line stays exactly as it was. `whole` is the line to save; `take` brings in the line as another
+ * device left it and gives back what the box should show.
+ */
+export function openPart(text: string, part: number | null): { body: string; whole(body: string): string; take(text: string): string } {
+  const page = notePages({ id: "", text, source: null }).find((p) => p.part === part);
+  let before = "", head = "", after = "", body = page?.body ?? text;
+  const place = (from: number, until: number, line: string) => {
+    before = line.slice(0, from);
+    after = line.slice(until);
+  };
+  if (page && part !== null) {
+    let from = -1, until = 0;
+    for (const b of blocksOf(text).slice(0, part + 1)) {
+      from = text.indexOf(b, until);
+      until = from + b.length;
+    }
+    place(from, until, text);
+    head = text.slice(from, until - body.length);
+  } else {
+    const from = text.indexOf(body);
+    place(from, from + body.length, text);
+  }
+  const inside = (b: string) => (!b.trim() ? head.trimEnd() : `${head && !head.includes("\n") ? `${head}\n` : head}${b}`);
+  return {
+    get body() { return body; },
+    whole(next) {
+      body = next;
+      return before + inside(next) + after;
+    },
+    take(line) {
+      const mine = inside(body);
+      let from = line.startsWith(before) ? before.length : mine ? line.indexOf(mine) : -1;
+      if (from < 0 && head) from = line.indexOf(head);
+      const until = line.endsWith(after) ? line.length - after.length : from >= 0 && line.startsWith(mine, from) ? from + mine.length : -1;
+      if (from >= 0 && until >= from && line.startsWith(head.trimEnd(), from)) {
+        place(from, until, line);
+        const part = line.slice(from, until);
+        body = part.startsWith(head) ? part.slice(head.length) : part.slice(head.trimEnd().length).replace(/^\n/, "");
+      } else {
+        // Rewritten past recognition: the box holds all of it, so nothing is lost.
+        before = head = after = "";
+        body = line;
+      }
+      return body;
+    },
+  };
 }
 
 /**
@@ -136,11 +172,14 @@ export function buildNotebook(ideas: Idea[], notes: NoteLike[]): { pages: Notebo
   return { pages, chapters, entries };
 }
 
-/** Where a remembered page is now: the same page, or the plan of the same video for a key from before pages. */
+/** Where a remembered page is now: the same page, the first of the same line, or the plan of the same video for a key from before pages. */
 export function findPage(pages: { key: string }[], key: string | null): number {
   if (!key) return -1;
   const at = pages.findIndex((p) => p.key === key);
-  return at >= 0 ? at : pages.findIndex((p) => p.key === `${key}-plan`);
+  if (at >= 0) return at;
+  // A line whose parts were rewritten can have fewer pages than it had: its first page.
+  const note = /^(note-.+)-\d+$/.exec(key);
+  return pages.findIndex((p) => p.key === (note ? `${note[1]}-0` : `${key}-plan`));
 }
 
 /** Videos and notes whose name has every word typed, in the notebook's order, each with its chapter. */

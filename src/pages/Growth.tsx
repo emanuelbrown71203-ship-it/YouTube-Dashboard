@@ -4,11 +4,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { RhythmSettings } from "./Rhythm.tsx";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { ClaudeDraft, DraftsProvider, keepPendingDrafts, useDraftScope } from "../components/drafts.tsx";
+import { ClaudeDraft, draftsKey, DraftsProvider, keepPendingDrafts, useDraftScope } from "../components/drafts.tsx";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Loading, Segmented, Thumb, useToast } from "../components/ui.tsx";
-import { draftGoalPlan, insertRow, saveFields, saveIdea } from "../lib/api.ts";
-import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
+import { draftGoalPlan, newDrafts, saveIdea, savesTo } from "../lib/api.ts";
+import { SaveStatus, useAutosaveForm, useCloseSaving, useSaveNow } from "../components/autosave.tsx";
 import { type NewDraft, ofPart } from "../lib/drafts.ts";
 import { ago, compact, count, day, duration, money, multiple, percent, whole } from "../lib/format.ts";
 import {
@@ -20,7 +20,7 @@ import { keys, useChannel, useConnection, useDaily, useIdeas, useVideos } from "
 import { bareNote, hasList } from "../lib/notes.ts";
 import { ofTheDay } from "../lib/daily.ts";
 import { navigate } from "../lib/router.ts";
-import type { Video } from "../lib/types.ts";
+import type { Idea, Video } from "../lib/types.ts";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const message = (err: unknown) => (err instanceof Error ? err.message : "That did not work. Try again.");
@@ -434,23 +434,21 @@ export function VideoTests({ video }: { video: Video }) {
 function TestEditor(props: { draft: TestDraft; videos: Video[]; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [find, setFind] = useState("");
-  const { form, formRef, set, update, saver } = useAutosaveForm<TestDraft>({
+  const queryClient = useQueryClient();
+  const closeSaving = useCloseSaving();
+  const { form, set, saver } = useAutosaveForm<TestDraft>({
+    ...savesTo("yt_tests", (id, fields) => queryClient.setQueryData<Test[]>(growthKeys.tests, (list) => list?.map((t) => (t.id === id ? { ...t, ...fields } as Test : t)))),
+    ...newDrafts<TestDraft>("yt_tests", (f) => !f.video_id && !f.what.trim()),
     row: ({ id: _id, created_at: _created, ...f }) => ({ ...f, what: f.what.trim(), started_on: f.started_on ?? todayIso() }),
     hold: (row): Record<string, string> => ({
       ...(row.what ? {} : { what: "What you are testing can't be empty, so the old one is kept." }),
       ...(row.video_id ? {} : { video_id: "Pick the video, so the old one is kept." }),
     }),
     ready: (f) => Boolean(f.video_id && f.what.trim()),
-    create: async (row) => {
-      const id = await insertRow("yt_tests", row);
-      formRef.current = { ...formRef.current, id };
-      update({ id });
-      return id;
-    },
-    patch: (id, fields, base) => saveFields("yt_tests", id, fields, base),
+    needs: "Pick the video and say what you are testing to save it.",
   }, { id: props.draft.id ?? null, form: props.draft });
   const close = async () => {
-    if (!(await closeSaving(saver, "Pick the video and say what you are testing to keep it."))) return;
+    if (!(await closeSaving(saver))) return;
     if (saver.savedAny) props.onSaved(); else props.onClose();
   };
   const picked = props.videos.find((v) => v.id === form.video_id);
@@ -604,17 +602,9 @@ function GoalRow({ goal, onEdit, compact }: { goal: Goal; onEdit?: () => void; c
   const steps = planStatus(goal.plan);
   const video = goal.video_id ? ctx.videos.find((v) => v.id === goal.video_id) : undefined;
   const best = goal.kind === "video_views" && !goal.video_id ? bestVideo(ctx.videos, goal.format) : undefined;
-  // Ticking a box rewrites only that marker, straight away, and puts it back if the save fails.
-  const retick = async (field: "notes" | "plan", text: string) => {
-    const before = queryClient.getQueryData<Goal[]>(growthKeys.goals);
-    queryClient.setQueryData<Goal[]>(growthKeys.goals, (list) => (list ?? []).map((x) => (x.id === goal.id ? { ...x, [field]: text } : x)));
-    try {
-      await patchGoal(goal.id, { [field]: text });
-    } catch (err) {
-      queryClient.setQueryData(growthKeys.goals, before);
-      toast(message(err), { error: true });
-    }
-  };
+  // Ticking a box rewrites only that marker, straight away.
+  const saveNow = useSaveNow<Goal>("yt_goals", growthKeys.goals);
+  const retick = (field: "notes" | "plan", text: string) => saveNow(goal.id, { [field]: text });
   const anyOf = goal.format === "long" ? "Any long-form video" : goal.format === "short" ? "Any Short" : goal.format === "live" ? "Any stream" : "Any video";
   const tick = async () => {
     try {
@@ -738,12 +728,32 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
   const startOf = (f: GoalForm) => f.kind === "subscribers" ? props.subscribers
     : f.kind === "video_views" ? (f.one ? props.videos.find((v) => v.id === f.video_id)?.views : bestVideo(props.videos, f.format ?? "long")?.views) ?? null : null;
   const isNew = !props.draft.id;
-  // Claude's plan for a goal not made yet waits here, and is kept with it once it is.
+  const queryClient = useQueryClient();
+  const closeSaving = useCloseSaving();
+  // Claude's plan for a goal not made yet waits here, and is kept with it once it is, whenever it arrives.
   const [pendingDrafts, setPendingDrafts] = useState<NewDraft[]>([]);
   const pendingRef = useRef(pendingDrafts);
-  pendingRef.current = pendingDrafts;
+  const holdPlan = (rows: NewDraft[]) => {
+    pendingRef.current = rows;
+    setPendingDrafts(rows);
+  };
+  const keepPlan = async (id: string) => {
+    const drafts = pendingRef.current;
+    if (!drafts.length) return;
+    holdPlan([]);
+    try {
+      await keepPendingDrafts(drafts, { goal_id: id });
+      await queryClient.invalidateQueries({ queryKey: draftsKey });
+    } catch (err) {
+      toast(`The goal is saved, but Claude's plan could not be kept with it: ${message(err)}`, { error: true });
+    }
+  };
+  const saves = savesTo("yt_goals", (id, fields) => queryClient.setQueryData<Goal[]>(growthKeys.goals, (list) => list?.map((g) => (g.id === id ? { ...g, ...fields } as Goal : g))));
   const first: GoalForm = { ...props.draft, one: Boolean(props.draft.video_id) };
   const { form, formRef, update, saver } = useAutosaveForm<GoalForm>({
+    ...saves,
+    ...newDrafts<GoalForm>("yt_goals", (f) => !f.title.trim() && !f.target && !f.plan && !f.notes),
+    apply: (f, fields) => ({ ...f, ...fields, one: "video_id" in fields ? Boolean(fields.video_id) : f.one }),
     row: (f) => ({
       kind: f.kind, title: f.title.trim() || autoName(f), due_on: f.due_on ?? null, notes: f.notes ?? null, plan: f.plan ?? null,
       target: f.kind === "personal" ? null : f.target ?? null,
@@ -751,30 +761,21 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
       format: f.kind === "video_views" && !f.one ? f.format ?? "long" : null,
       start_value: f.start_value ?? null,
     }),
-    hold: (row): Record<string, string> => ({
+    hold: (row, f): Record<string, string> => ({
       ...(row.title ? {} : { title: "The goal can't be empty, so the old one is kept." }),
       ...(row.kind !== "personal" && !(Number(row.target) > 0) ? { target: "Give it a number to reach, so the old one is kept." } : {}),
-      ...(row.kind === "video_views" && formRef.current.one && !row.video_id ? { video_id: "Pick the video, so the old one is kept." } : {}),
+      ...(row.kind === "video_views" && f.one && !row.video_id ? { video_id: "Pick the video, so the old one is kept." } : {}),
     }),
     ready: (f) => (f.kind === "personal" ? f.title.trim() !== "" : Boolean(f.target && f.target > 0 && (f.kind !== "video_views" || !f.one || f.video_id))),
-    create: async (row) => {
-      const id = await insertRow("yt_goals", row);
-      // A plan Claude drafted before the goal existed is kept with it now.
-      const drafts = pendingRef.current;
-      if (drafts.length) {
-        try {
-          await keepPendingDrafts(drafts, { goal_id: id });
-          setPendingDrafts((list) => list.filter((d) => !drafts.includes(d)));
-        } catch (err) {
-          toast(`The goal is saved, but Claude's plan could not be kept with it: ${message(err)}`, { error: true });
-        }
-      }
-      formRef.current = { ...formRef.current, id };
-      update({ id });
-      return id;
+    needs: (f) => (f.kind === "personal" ? "Write the goal to save it." : f.target ? "Pick the video to save it." : "Give it a number to reach to save it."),
+    create: async (id, row) => {
+      const done = await saves.create(id, row);
+      await keepPlan(id);
+      return done;
     },
-    patch: (id, fields, base) => saveFields("yt_goals", id, fields, base),
   }, { id: props.draft.id ?? null, form: { ...first, start_value: isNew ? startOf(first) : first.start_value ?? null } });
+  // A plan that came back while the goal was being made.
+  useEffect(() => { if (form.id) void keepPlan(form.id); }, [form.id]);
   /** A goal made in this drawer starts again from what its new kind or video has now. */
   const change = (patch: Partial<GoalForm>) => {
     const next = { ...formRef.current, ...patch };
@@ -792,11 +793,11 @@ function GoalEditor(props: { draft: GoalDraft; videos: Video[]; subscribers: num
   const target = form.target ?? null;
   const auto = autoName(form);
   const close = async () => {
-    if (!(await closeSaving(saver, form.kind === "personal" ? "Write the goal to keep it." : "Give the goal a number to reach to keep it."))) return;
+    if (!(await closeSaving(saver))) return;
     if (saver.savedAny) props.onSaved(); else props.onClose();
   };
   return (
-    <DraftsProvider goalId={form.id} pending={pendingDrafts} onPending={setPendingDrafts}>
+    <DraftsProvider goalId={form.id} pending={pendingDrafts} onPending={(rows) => { holdPlan(rows); if (saver.id) void keepPlan(saver.id); }}>
     <Drawer
       title={form.id ? "Edit goal" : "New goal"} onClose={() => void close()}
       footer={(
@@ -1088,7 +1089,6 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function Planner() {
   const ideas = useIdeas();
   const videos = useVideos();
-  const queryClient = useQueryClient();
   const toast = useToast();
   const today = todayIso();
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -1097,6 +1097,7 @@ export function Planner() {
   const weeks = useMemo(() => planMonth(month, all, videos.data ?? []), [month, all, videos.data]);
   const gaps = useMemo(() => emptyWeeks(all, today), [all, today]);
   const unplanned = all.filter((i) => !i.target_date && i.status !== "published");
+  const saveNow = useSaveNow<Idea>("yt_ideas", keys.ideas);
   if (ideas.isLoading) return <Loading label="Loading your plan" />;
   if (ideas.error) return <ErrorNote error={ideas.error} retry={() => void ideas.refetch()} />;
   const shift = (n: number) => {
@@ -1106,14 +1107,9 @@ export function Planner() {
   const plan = async (id: string, date: string | null) => {
     const idea = all.find((i) => i.id === id);
     if (!idea) return;
-    try {
-      await saveIdea({ ...idea, target_date: date });
-      void queryClient.invalidateQueries({ queryKey: keys.ideas });
-      setPicking(null);
-      toast(date ? `Planned for ${day(date)}.` : "Taken off the plan.");
-    } catch (err) {
-      toast(message(err), { error: true });
-    }
+    const saved = await saveNow(idea.id, { target_date: date });
+    setPicking(null);
+    if (saved) toast(date ? `Planned for ${day(date)}.` : "Taken off the plan.");
   };
   const label = new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   return (

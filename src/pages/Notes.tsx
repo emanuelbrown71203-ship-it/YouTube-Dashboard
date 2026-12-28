@@ -4,9 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Icon, Loading, useToast } from "../components/ui.tsx";
-import { ApiError, fail, saveFields } from "../lib/api.ts";
+import { ApiError, fail, savesTo, withUnsaved } from "../lib/api.ts";
 import { linkHold } from "../lib/autosave.ts";
-import { SaveStatus, closeSaving, useAutosaveForm } from "../components/autosave.tsx";
+import { SaveStatus, useAutosaveForm, useCloseSaving, useSaveNow } from "../components/autosave.tsx";
 import { ago } from "../lib/format.ts";
 import { ofTheDay } from "../lib/daily.ts";
 import { supabase } from "../lib/supabase.ts";
@@ -28,7 +28,7 @@ export const notesKey = ["notes"];
 async function getNotes(): Promise<Note[]> {
   const { data, error } = await supabase.from("yt_notes").select(COLUMNS).is("trashed_at", null).order("created_at", { ascending: false }).limit(500);
   fail(error);
-  return (data ?? []) as unknown as Note[];
+  return withUnsaved("yt_notes", (data ?? []) as unknown as Note[]);
 }
 
 async function saveNote(draft: NoteDraft): Promise<void> {
@@ -43,7 +43,7 @@ async function saveNote(draft: NoteDraft): Promise<void> {
   fail(error);
 }
 
-export async function patchNote(id: string, fields: { on_front?: boolean; trashed_at?: string | null; text?: string }): Promise<void> {
+export async function patchNote(id: string, fields: { on_front?: boolean; trashed_at?: string | null }): Promise<void> {
   const { error } = await supabase.from("yt_notes").update(fields).eq("id", id);
   fail(error);
 }
@@ -51,20 +51,10 @@ export async function patchNote(id: string, fields: { on_front?: boolean; trashe
 export const useNotes = () => useQuery({ queryKey: notesKey, queryFn: getNotes });
 const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Try again.");
 
-/** Ticking a box in a line shows at once and is saved behind it; if the save fails the tick is put back. */
+/** Ticking a box in a line shows at once and is saved behind it. */
 function useRewriteLine() {
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  return async (id: string, text: string) => {
-    const before = queryClient.getQueryData<Note[]>(notesKey);
-    queryClient.setQueryData<Note[]>(notesKey, (list) => (list ?? []).map((x) => (x.id === id ? { ...x, text } : x)));
-    try {
-      await patchNote(id, { text });
-    } catch (err) {
-      queryClient.setQueryData(notesKey, before);
-      toast(message(err), { error: true });
-    }
-  };
+  const saveNow = useSaveNow<Note>("yt_notes", notesKey);
+  return (id: string, text: string) => saveNow(id, { text });
 }
 
 function Line({ note, children, compact }: { note: Note; children?: React.ReactNode; compact?: boolean }) {
@@ -117,16 +107,18 @@ function QuickLine({ onSaved }: { onSaved: () => void }) {
 
 function NoteEditor({ note, onClose, onSaved }: { note: Note; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  const queryClient = useQueryClient();
+  const closeSaving = useCloseSaving();
   const { form, set, saver } = useAutosaveForm<Note>({
+    ...savesTo("yt_notes", (id, fields) => queryClient.setQueryData<Note[]>(notesKey, (list) => list?.map((n) => (n.id === id ? { ...n, ...fields } as Note : n)))),
     row: (f) => ({ text: f.text.trim(), source: f.source?.trim() || null, source_url: f.source_url?.trim() || null, topic: f.topic?.trim() || null, on_front: f.on_front }),
     hold: (row): Record<string, string> => {
       const link = linkHold(row.source_url as string | null);
       return { ...(row.text ? {} : { text: "A line can't be empty, so the old one is kept. Bin it instead." }), ...(link ? { source_url: link } : {}) };
     },
-    patch: (id, fields, base) => saveFields("yt_notes", id, fields, base),
   }, { id: note.id, form: note });
   const close = async () => {
-    if (!(await closeSaving(saver, ""))) return;
+    if (!(await closeSaving(saver))) return;
     if (saver.savedAny) onSaved();
     onClose();
   };
