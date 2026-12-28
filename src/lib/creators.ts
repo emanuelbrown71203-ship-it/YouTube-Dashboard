@@ -71,10 +71,15 @@ export function gameFolds(channels: ResearchChannel[], myGames: string[]): { gam
   return [...folds.values()].sort((a, b) => rank(a.game) - rank(b.game) || a.game.localeCompare(b.game));
 }
 
-/** Their uploads in one format, newest first, each against their usual (0 when there is no usual yet). */
+/** Their uploads in one format, newest first, each against their usual. 0 (not judged) when there is no
+ *  usual yet, or when the upload was under 3 days old when its views were noted: it had barely started. */
 export function latestUploads(c: ResearchChannel, f: CreatorFormat): ScoredUpload[] {
   const typical = typicalOf(c, f);
-  return recentOf(c, f).map((r) => ({ ...r, score: typical && typical > 0 ? Math.round((100 * r.views) / typical) / 100 : 0 }));
+  const noted = Date.parse((f === "long" ? c.baseline_long_at : c.baseline_short_at) ?? "") || Date.now();
+  return recentOf(c, f).map((r) => {
+    const young = noted - Date.parse(r.published_at) < 3 * 86_400_000;
+    return { ...r, score: typical && typical > 0 && !young ? Math.round((100 * r.views) / typical) / 100 : 0 };
+  });
 }
 
 const DAY = 86_400_000;

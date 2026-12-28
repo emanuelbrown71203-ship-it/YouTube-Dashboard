@@ -1235,7 +1235,7 @@ describe("Creators page", () => {
   it("lists the latest uploads with no score when there is no usual yet", async () => {
     const { latestUploads } = await import("../src/lib/creators.ts");
     expect(latestUploads(creator({ recent_long: [up("a", 10, 2)] }), "long")[0].score).toBe(0);
-    expect(latestUploads(creator({ typical_long: 10, recent_long: [up("a", 25, 2)] }), "long")[0].score).toBe(2.5);
+    expect(latestUploads(creator({ typical_long: 10, recent_long: [up("a", 25, 10)] }), "long")[0].score).toBe(2.5);
   });
 });
 
@@ -1317,5 +1317,22 @@ describe("Following a creator from Outliers", () => {
     expect(searchedGame("elden ring nightreign solo", mine)).toBe("Elden Ring Nightreign");
     expect(searchedGame("cupheadish", mine)).toBeNull();
     expect(searchedGame("100 days challenge", mine)).toBeNull();
+  });
+});
+
+describe("A creator's newest uploads", () => {
+  it("does not judge an upload that was under 3 days old when its views were noted", async () => {
+    const { latestUploads } = await import("../src/lib/creators.ts");
+    const at = "2026-11-30T12:00:00Z";
+    const c = {
+      typical_long: 100_000, baseline_long_at: at, typical_short: null, baseline_short_at: null, recent_short: [],
+      recent_long: [
+        { id: "young", title: "young", views: 4_000, likes: null, comments: null, published_at: "2026-11-30T02:00:00Z", duration_s: 900 },
+        { id: "older", title: "older", views: 50_000, likes: null, comments: null, published_at: "2026-11-20T12:00:00Z", duration_s: 900 },
+      ],
+    } as never;
+    const [young, older] = latestUploads(c, "long");
+    expect(young.score).toBe(0);
+    expect(older.score).toBe(0.5);
   });
 });
