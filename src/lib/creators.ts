@@ -75,3 +75,20 @@ export function latestUploads(c: ResearchChannel, f: CreatorFormat): ScoredUploa
   const typical = typicalOf(c, f);
   return recentOf(c, f).map((r) => ({ ...r, score: typical && typical > 0 ? Math.round((100 * r.views) / typical) / 100 : 0 }));
 }
+
+const DAY = 86_400_000;
+
+/** Subscribers gained over about the last 30 days, from the daily snapshots (two at least 25 days apart). */
+export function subscriberGain(rows: { date: string; subscribers: number | null }[]): number | null {
+  const known = rows.filter((r) => r.subscribers !== null);
+  const last = known.at(-1);
+  if (!last) return null;
+  const cutoff = Date.parse(last.date) - 25 * DAY;
+  const base = [...known].reverse().find((r) => Date.parse(r.date) <= cutoff && Date.parse(r.date) >= Date.parse(last.date) - 40 * DAY);
+  return base ? (last.subscribers as number) - (base.subscribers as number) : null;
+}
+
+/** The game "Make my version" files the owner's idea under: the AI's reading of the hit, else the creator's game. */
+export function hitGame(label: { game: string | null } | undefined, c: { creator_game: string | null }): string | null {
+  return label?.game?.trim() || c.creator_game?.trim() || null;
+}

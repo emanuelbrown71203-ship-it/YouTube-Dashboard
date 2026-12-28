@@ -35,7 +35,8 @@ research and the last sync. Every table and view has a comment explaining it;
 | `yt_reports` | Latest 28-day breakdowns as JSON: traffic sources, countries, age and gender, devices, top videos. |
 | `yt_v_my_formats` | Usual views and upload pace per format. |
 | `yt_v_ideas` | The ideas board (ideas in the bin, and suggestions still waiting on the Suggested page, are left out). |
-| `yt_research_videos`, `yt_keywords`, `yt_research_channels`, `yt_research_runs` | Outliers found, phrases scored, channels watched, and every research run with what it returned. |
+| `yt_research_videos`, `yt_keywords`, `yt_research_channels`, `yt_research_runs` | Outliers found, phrases scored, channels seen (the ones with `watched` are the creators the owner follows on Creators: `creator_game` null = a variety creator, else the game they are followed for), and every research run with what it returned. |
+| `yt_creator_videos` | The AI's reading of the videos a followed creator's page shows (their newest 10 per format and every hit): `game` and `idea` (a few words, no game name). Written only by the sync. |
 | `yt_sync_runs` | Sync history. Check the newest row before trusting freshness. |
 | `yt_goals`, `yt_tests`, `yt_video_changes` | The owner's goals (each with a `plan`: steps as checkboxes), their title and thumbnail tests (what they changed, what they expected, how it went), and every title or thumbnail change the sync noticed. |
 | `yt_video_reach_daily`, `yt_v_video_reach` | Impressions and click-through rate per video, per day and over the newest 28 days. From YouTube's bulk reach report, a day or two behind; empty until the YouTube Reporting API is on in Google Cloud. |
@@ -149,7 +150,7 @@ free and the owner has said to use them whenever a score needs them.
 
 - `src/`: Vite + React + TypeScript. Reads go straight to Supabase with the
   publishable key; row level security lets only owners in.
-- `supabase/migrations/`: twenty-eight files, all `yt_` objects. No statement in them
+- `supabase/migrations/`: twenty-nine files, all `yt_` objects. No statement in them
   removes a table, a column or a row (017 only lets `yt_idea_refs.video_id` be
   empty, for screenshots).
 - `supabase/functions/yt-api/`: one edge function, deployed with JWT
@@ -428,6 +429,30 @@ free and the owner has said to use them whenever a score needs them.
   Copy and Share give the same list as plain text.
   Cuts show in the order they were made (Cut 1 above Cut 2), the newest
   open, and the next one is brought in under the last.
+- Creators (`#/creators`; `src/pages/Creators.tsx`, `src/pages/Creator.tsx`,
+  `src/lib/creators.ts`): the owner's competition, to borrow what works,
+  not to see who is bigger ("I don't want to just compare their numbers to
+  my numbers ... their thumbnails ... their ideas ... what videos have they
+  made recently", and not "jam packed"). Variety creators (play many games,
+  the ones the owner most wants to be like) and game creators filed by game
+  (`yt_research_channels.creator_game`), up to 50 (`MAX_CREATORS` in
+  `scoring.ts`). The page opens on "Working right now" (at most 3 hits from
+  the last 30 days, one format at a time), then one line per creator with
+  their last 30 days against their usual (`monthVsUsual`: uploads 3 to 30
+  days old, their main format). A creator's page: how they're doing (usual
+  views per format, uploads in 30 days, "You usually get" only on a
+  complete library, subscribers over time from `yt_research_channel_daily`),
+  their hits (`creatorHits`: 2x their usual, over the views floor, last 180
+  days; big thumbnails, the idea, "Make my version", which opens the idea
+  editor with an empty title, the hit's game, the video as a thumbnail
+  reference and its link: never their title in the owner's box), then their
+  latest 10 uploads (weaker ones faded), and a closed Manage fold (group,
+  update now, stop following). The sync refreshes 15 stale creators a run
+  (every 6 hours, stale after 20), and its extras step `creator_videos`
+  (`readCreatorVideos` in `growth.ts`) has the AI name the game and the
+  idea of every shown video once (`creatorShownIds`), 120 a turn, only when
+  the AI helper is on. Adding asks Variety or one game; finding works only
+  while YouTube is connected.
 - Thumbnail references (Research, Thumbnails tab; `src/pages/Thumbnails.tsx`)
   are long-form videos in `yt_research_videos` from the last year that did
   at least 3x their channel's usual with 10,000 views or more, split into the owner's games (open
@@ -463,10 +488,13 @@ free and the owner has said to use them whenever a score needs them.
   The same goes when answering the owner's questions from the data.
 - **Sections** (`NAV`, `DOCK` and the tab lists in `src/lib/sections.ts`):
   Today (`#/`), Make (`#/ideas`: Notebook, Board, Swings), Channel
-  (`#/channel`: Videos, Charts, Recap, By game), then Research (outliers,
-  thumbnails, search phrases, channels), Playbook (templates, lines to
-  remember, my scripts), Goals, Comments and Settings. A phone's bar shows
-  Today, Make, Channel and More, which holds the rest. The owner asked for a
+  (`#/channel`: Videos, Charts, Recap, By game), Creators (`#/creators`:
+  Variety, By game; a creator's page at `#/creators/<channel id>`), then
+  Research (outliers, thumbnails, search phrases), Playbook (templates,
+  lines to remember, my scripts), Goals, Comments and Settings. A phone's
+  bar shows Today, Make, Channel, Creators and More, which holds the rest.
+  The owner gave Creators a tab of its own ("it's okay to give them their
+  own tab"); Research → Channels moved into it. The owner asked for a
   revamp once the tabs piled up (the Ideas tabs wrapped onto two lines), so
   a page used now and then folds into the place it belongs instead of
   getting a tab: Claude's suggestions are one "New from Claude" line on the

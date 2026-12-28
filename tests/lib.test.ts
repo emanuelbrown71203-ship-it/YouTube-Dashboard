@@ -1238,3 +1238,23 @@ describe("Creators page", () => {
     expect(latestUploads(creator({ typical_long: 10, recent_long: [up("a", 25, 2)] }), "long")[0].score).toBe(2.5);
   });
 });
+
+describe("A creator's subscribers", () => {
+  it("counts the gain over about 30 days, and nothing without two snapshots far enough apart", async () => {
+    const { subscriberGain } = await import("../src/lib/creators.ts");
+    expect(subscriberGain([{ date: "2026-11-27", subscribers: 1000 }, { date: "2026-12-10", subscribers: 1100 }, { date: "2026-12-28", subscribers: 1300 }])).toBe(300);
+    expect(subscriberGain([{ date: "2026-12-20", subscribers: 1000 }, { date: "2026-12-28", subscribers: 1300 }])).toBeNull();
+    expect(subscriberGain([{ date: "2026-12-28", subscribers: null }])).toBeNull();
+    expect(subscriberGain([])).toBeNull();
+  });
+});
+
+describe("Make my version", () => {
+  it("files the idea under the hit's game, else the game the creator is followed for", async () => {
+    const { hitGame } = await import("../src/lib/creators.ts");
+    expect(hitGame({ game: "Valheim" }, { creator_game: "Elden Ring" })).toBe("Valheim");
+    expect(hitGame(undefined, { creator_game: " Elden Ring " })).toBe("Elden Ring");
+    expect(hitGame({ game: null }, { creator_game: null })).toBeNull();
+    expect(hitGame(undefined, { creator_game: "" })).toBeNull();
+  });
+});

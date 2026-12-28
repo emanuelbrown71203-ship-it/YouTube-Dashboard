@@ -1167,3 +1167,11 @@ button.nb-step { cursor: pointer; }
 .creator-pic { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; object-fit: cover; background: var(--accent-soft); color: var(--ink-2); font-weight: 700; }
 .creator-text { display: flex; flex-direction: column; min-width: 0; }
 .creator-name { font-weight: 600; }
+.creator-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; }
+.creator-head .grow { min-width: 0; flex: 1 1 180px; }
+.subs-line { display: block; width: 100%; max-width: 420px; height: 44px; margin-top: 8px; }
+.hit { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 14px; align-items: start; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.hit-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hit-body .title { color: var(--ink); text-decoration: none; font-weight: 600; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+@media (max-width: 620px) { .hit { grid-template-columns: minmax(0, 1fr); } }
+.item.weak { opacity: 0.55; }
