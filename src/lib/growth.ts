@@ -560,3 +560,11 @@ export function emptyWeeks(ideas: Idea[], today: string, ahead = 6): string[] {
   }
   return out;
 }
+
+/** One video's tests, for its details: the list and a short summary ("2 running", "1 finished", "None yet"). */
+export function videoTests<T extends Pick<Test, "video_id" | "ended_on">>(tests: T[], videoId: string, today: string): { list: T[]; summary: string } {
+  const list = tests.filter((t) => t.video_id === videoId);
+  if (!list.length) return { list, summary: "None yet" };
+  const running = list.filter((t) => !t.ended_on || t.ended_on >= today).length;
+  return { list, summary: running ? `${running} running` : `${list.length} finished` };
+}

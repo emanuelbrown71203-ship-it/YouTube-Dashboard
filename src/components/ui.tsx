@@ -298,6 +298,10 @@ function DrawerGrip({ width, onWidth }: { width: number; onWidth: (w: number, do
   );
 }
 
+// Drawers open over each other (a test's editor over a video's details): Escape closes only the top
+// one, and the page behind stays still until the last one closes.
+const openDrawers: object[] = [];
+
 export function Drawer(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(storedWidth);
@@ -320,14 +324,17 @@ export function Drawer(props: { title: string; onClose: () => void; children: Re
     const previous = document.activeElement as HTMLElement | null;
     // A box inside that asked for the cursor (a new idea's title) keeps it; otherwise the panel takes it.
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
+    const me = {};
+    openDrawers.push(me);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") latest.current();
+      if (e.key === "Escape" && openDrawers[openDrawers.length - 1] === me) latest.current();
     };
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      openDrawers.splice(openDrawers.indexOf(me), 1);
+      if (!openDrawers.length) document.body.style.overflow = "";
       previous?.focus?.();
     };
   }, []);

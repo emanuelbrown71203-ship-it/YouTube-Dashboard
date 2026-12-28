@@ -1158,3 +1158,16 @@ describe("New from Claude on the board", () => {
     expect(claudeLine(list)).toBe("2 new ideas, 1 earlier");
   });
 });
+
+describe("Tests on each video", () => {
+  it("lists only that video's tests and says how many are running", async () => {
+    const { videoTests } = await import("../src/lib/growth.ts");
+    const t = (id: string, video_id: string, ended_on: string | null) => ({ id, video_id, ended_on, started_on: "2026-12-01" }) as never;
+    const all = [t("a", "v1", null), t("b", "v1", "2026-12-10"), t("c", "v2", null), t("d", "v1", "2026-12-30")];
+    const mine = videoTests(all, "v1", "2026-12-20");
+    expect(mine.list.map((x: { id: string }) => x.id)).toEqual(["a", "b", "d"]);
+    expect(mine.summary).toBe("2 running");
+    expect(videoTests(all, "v3", "2026-12-20")).toEqual({ list: [], summary: "None yet" });
+    expect(videoTests([t("b", "v1", "2026-12-10")], "v1", "2026-12-20").summary).toBe("1 finished");
+  });
+});

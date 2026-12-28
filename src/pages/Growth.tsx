@@ -13,7 +13,7 @@ import { ago, compact, count, day, duration, money, multiple, percent, whole } f
 import {
   bestVideo, byTopic, shortsWorthAVideo, type Comment, emptyWeeks, type Goal, type GoalDraft, goalProgress, growthKeys, kindWords, markComment, monthsWithData,
   patchGoal, planMonth, planStatus, recap, saveGoal, saveTest, shortsFunnel, type Test, type TestDraft, testResult, themes, trashTest,
-  testCtr, useChanges, useComments, useGoals, useReachDays, useTests, useVideoDays,
+  testCtr, videoTests, useChanges, useComments, useGoals, useReachDays, useTests, useVideoDays,
 } from "../lib/growth.ts";
 import { keys, useChannel, useConnection, useDaily, useIdeas, useVideos } from "../lib/hooks.ts";
 import { bareNote, hasList } from "../lib/notes.ts";
@@ -356,6 +356,66 @@ export function Tests() {
         />
       ) : null}
     </>
+  );
+}
+
+/** A video's own tests, in its details: what was tried on it, changes noticed on it, and a button to start one. */
+export function VideoTests({ video }: { video: Video }) {
+  const tests = useTests();
+  const changes = useChanges();
+  const videos = useVideos();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [editing, setEditing] = useState<TestDraft | null>(null);
+  const today = todayIso();
+  const { list, summary } = videoTests(tests.data ?? [], video.id, today);
+  const noticed = (changes.data ?? []).filter((c) => c.video_id === video.id).slice(0, 5);
+  return (
+    <Fold title="Title and thumbnail tests" summary={summary}>
+      <div className="stack" style={{ gap: 10 }}>
+        {list.map((t) => {
+          const running = !t.ended_on || t.ended_on >= today;
+          return (
+            <div className="row between" key={t.id} style={{ gap: 10, alignItems: "flex-start" }}>
+              <div className="grow" style={{ minWidth: 0 }}>
+                <div className="row-wrap small" style={{ marginBottom: 2 }}>
+                  <span className="tag">{KIND_LABEL[t.kind]}</span>
+                  <span className="muted">{running ? `Running since ${day(t.started_on)}` : `${day(t.started_on)} to ${day(t.ended_on)}`}</span>
+                  {t.verdict ? <span className="tag" style={{ fontWeight: 600 }}>{VERDICT_LABEL[t.verdict]}</span> : null}
+                </div>
+                <div style={{ fontWeight: 600, lineHeight: 1.3 }}>{t.what}</div>
+              </div>
+              <button type="button" className="btn btn-small" onClick={() => setEditing(t)}>Edit</button>
+            </div>
+          );
+        })}
+        {noticed.map((c) => (
+          <div className="row between" key={c.id} style={{ gap: 10, alignItems: "flex-start" }}>
+            <div className="grow small" style={{ minWidth: 0 }}>
+              <div className="muted">{c.field === "title" ? "Title changed" : "Thumbnail changed"}, noticed {ago(c.changed_at)}</div>
+              {c.field === "title" ? <div style={{ lineHeight: 1.35 }}><span className="muted" style={{ textDecoration: "line-through" }}>{c.old_value}</span><br /><strong>{c.new_value}</strong></div> : null}
+            </div>
+            <button
+              type="button" className="btn btn-small"
+              onClick={() => setEditing({ video_id: c.video_id, kind: c.field, what: c.field === "title" ? `New title: ${c.new_value ?? ""}`.slice(0, 200) : "New thumbnail", started_on: c.changed_at.slice(0, 10) })}
+            >
+              Track as a test
+            </button>
+          </div>
+        ))}
+        {!list.length && !noticed.length ? <p className="small muted" style={{ margin: 0 }}>Changing this video's title or thumbnail? Write down what you tried, and the dashboard compares the weeks before with the weeks after.</p> : null}
+        <div className="row-wrap" style={{ gap: 12 }}>
+          <button type="button" className="btn btn-small" onClick={() => setEditing({ video_id: video.id, what: "", kind: "title", started_on: today })}>Test a new title or thumbnail</button>
+          <a className="small" href="#/channel/tests">See all tests</a>
+        </div>
+      </div>
+      {editing ? (
+        <TestEditor
+          draft={editing} videos={videos.data ?? []} onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); void queryClient.invalidateQueries({ queryKey: growthKeys.tests }); toast("Test saved."); }}
+        />
+      ) : null}
+    </Fold>
   );
 }
 

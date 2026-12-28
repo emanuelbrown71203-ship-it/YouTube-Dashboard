@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { setVideoTopic, useReach } from "../lib/growth.ts";
 import { First48 } from "./Pulse.tsx";
-import { Tabs } from "./Growth.tsx";
+import { Tabs, VideoTests } from "./Growth.tsx";
 import { CHANNEL_TABS } from "../lib/sections.ts";
 import { useMemo, useState } from "react";
 import { BarList } from "../components/Timeline.tsx";
@@ -315,8 +315,9 @@ function VideoDetail({ video: v, checks, complete, onClose }: { video: Video; ch
           <input className="input" value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={80} placeholder="Elden Ring" />
         </label>
         <button type="submit" className="btn" disabled={topic.trim() === (v.topic ?? "")}>Save</button>
-        <a className="btn btn-quiet" href="#/channel/tests">Tests</a>
       </form>
+
+      <VideoTests video={v} />
 
       {complete && v.vs_typical !== null && v.typical_views !== null ? (
         <div className="row" style={{ gap: 12 }}>
