@@ -452,7 +452,11 @@ free and the owner has said to use them whenever a score needs them.
   (`readCreatorVideos` in `growth.ts`) has the AI name the game and the
   idea of every shown video once (`creatorShownIds`), 120 a turn, only when
   the AI helper is on. Adding asks Variety or one game; finding works only
-  while YouTube is connected.
+  while YouTube is connected. A typed game is saved in the spelling already
+  in use (`snapGame`), so the board never gets a second section for it, and
+  Follow on a Research → Outliers result files the creator under the game
+  the search names (`searchedGame`), else Variety. The pages read the AI's
+  notes only for the videos on screen (`creatorPageIds`).
 - Thumbnail references (Research, Thumbnails tab; `src/pages/Thumbnails.tsx`)
   are long-form videos in `yt_research_videos` from the last year that did
   at least 3x their channel's usual with 10,000 views or more, split into the owner's games (open
