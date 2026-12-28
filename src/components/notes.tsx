@@ -2,6 +2,7 @@
 // bullets and boxes that can be ticked.
 
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useCursor } from "./autosave.tsx";
 import { continueList, type Edit, hasList, type NoteItem, parseNote, toggleCheck, toggleMarker } from "../lib/notes.ts";
 
 /** The note as it reads: paragraphs, bullets and checkboxes. With `onChange`, the boxes can be ticked. */
@@ -45,9 +46,12 @@ export function NotesBox(props: {
   grow?: boolean;
   /** Takes the cursor when it opens (tapped open on a notebook page). */
   autoFocus?: boolean;
+  /** Where the cursor goes then: a place in the text, else after the last word. */
+  cursorAt?: number | null;
 }) {
   const [editing, setEditing] = useState(props.alwaysEdit || !hasList(props.value));
   const box = useRef<HTMLTextAreaElement>(null);
+  useCursor(box, props.autoFocus ?? false, props.cursorAt);
   // Where the cursor should be after a change this box made itself (a marker added, a list carried on).
   const place = useRef<{ start: number; end: number } | null>(null);
   useLayoutEffect(() => {

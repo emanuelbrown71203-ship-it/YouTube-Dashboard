@@ -4,6 +4,8 @@
  * (`push`), and taken off the device only once the database has it. A save first looks at what the database
  * holds now. When another device changed the same box meanwhile, both versions are kept (`mergeText`), so
  * nothing the owner wrote is ever silently replaced. What could not be sent goes up later (`resume`).
+ * Two tabs of one browser are like two devices: each keeps and sends its own typing, and what a closed tab
+ * left behind is taken over by the next one (`adopt`).
  * Nothing here touches React or Supabase: `api.ts` hands in how to read and write.
  */
 
@@ -114,6 +116,18 @@ interface NewRow { row: Row; at: number }
 /** What went out of these boxes, and what the database holds for them now. */
 export interface Pushed { sent: Row; saved: Row }
 
+/** This tab among the browser's others. */
+export interface Tabs {
+  /** This tab's own name; its copies are kept under it. */
+  me: string;
+  /** That tab is closed: what it left (`at` is when) is this one's to send. */
+  gone(tab: string, at: number): boolean;
+  /** Runs one save at a time across the tabs, so two never read the same old text and write over each other. */
+  alone?<T>(name: string, run: () => Promise<T>): Promise<T>;
+}
+/** One tab only: everything on the device is its own. */
+const ONE_TAB: Tabs = { me: "", gone: () => true };
+
 const WAITING = "yt-unsaved:";
 const DRAFT = "yt-draft:";
 /** Stands for "the whole row, not made yet" where a field's name goes. */
@@ -139,6 +153,7 @@ export class Outbox {
     private readonly store: KeyStore,
     private readonly db: OutboxDb,
     private readonly now: () => number = Date.now,
+    private readonly tabs: Tabs = ONE_TAB,
   ) {}
 
   /** Keeps what was typed on the device, before anything is sent. `base` is what the database held before it. */
@@ -165,14 +180,30 @@ export class Outbox {
 
   /** A new form that can't be made yet (no title): the next New of its kind opens on it. Null lets it go. */
   keepDraft(table: string, form: unknown): void {
-    if (form) this.store.setItem(DRAFT + table, JSON.stringify(form)); else this.store.removeItem(DRAFT + table);
+    const key = this.mine(DRAFT + table);
+    if (form) this.store.setItem(key, JSON.stringify({ form, at: this.now() })); else this.store.removeItem(key);
   }
+  /** This tab's own draft, else the newest a closed tab left, which becomes this one's. */
   draft<F>(table: string): F | null {
-    return this.read<F>(DRAFT + table);
+    const start = DRAFT + table;
+    const found = this.keys(start).map((key) => {
+      const kept = this.read<{ form?: F; at?: number }>(key);
+      // The version before this one kept the form by itself.
+      const whole = kept && "form" in kept && typeof kept.at === "number";
+      return { key, tab: key.slice(start.length + 1), at: whole ? kept.at! : 0, form: (whole ? kept.form : kept) as F | null };
+    }).filter((d) => d.form && (d.tab === this.tabs.me || this.left(d.tab, d.at)));
+    const best = found.find((d) => d.tab === this.tabs.me) ?? found.sort((a, b) => b.at - a.at)[0];
+    if (!best) return null;
+    if (best.tab !== this.tabs.me) {
+      this.store.removeItem(best.key);
+      this.keepDraft(table, best.form);
+    }
+    return best.form;
   }
 
   /** What this row still has waiting here, and what the database held under it. */
   unsaved(table: string, id: string): { fields: Row; base: Row } | null {
+    this.adopt(table, id);
     const copies = this.copies(table, id);
     if (!copies.length) return null;
     return {
@@ -187,13 +218,16 @@ export class Outbox {
     if (!waiting.size) return rows;
     return rows.map((row) => {
       if (!waiting.has(row.id)) return row;
+      this.adopt(table, row.id);
       const next: Row = { ...row };
       for (const { field, key, copy } of this.copies(table, row.id)) {
         if (!(field in next)) continue;
         const now = next[field] ?? null;
         next[field] = this.together(field, copy, now);
         // Both devices' lines are on the page now, so a tick there builds on both.
-        if (WRITING.includes(field) && !this.ours(copy, now)) this.put(key, { ...copy, v: next[field], base: now });
+        if (!WRITING.includes(field) || this.ours(copy, now)) continue;
+        if (same(next[field], now) && !copy.sent?.length) this.store.removeItem(key);
+        else this.put(key, { ...copy, v: next[field], base: now });
       }
       return next as T;
     });
@@ -222,7 +256,7 @@ export class Outbox {
    * on its way. Gives back what went out and what is saved now: they differ when another device's text was kept too.
    */
   async push(table: string, id: string, fields?: string[]): Promise<Pushed> {
-    const { sent, saved } = await this.inTurn(table, id, () => this.send(table, id, false, fields));
+    const { sent, saved } = await this.inTurn(table, id, () => this.alone(table, id, () => this.send(table, id, false, fields)));
     return { sent, saved };
   }
 
@@ -247,8 +281,9 @@ export class Outbox {
     for (const { table, id, at } of this.rows()) {
       if (this.now() - at > KEEP_DAYS * 86_400_000) { this.forget(table, id); continue; }
       if (this.open.has(`${table}:${id}`) || this.now() - at < age) continue;
+      this.adopt(table, id);
       try {
-        const res = await this.inTurn(table, id, () => this.send(table, id, true));
+        const res = await this.inTurn(table, id, () => this.alone(table, id, () => this.send(table, id, true)));
         if (res.wrote) sent++;
         older.push(...res.older);
       } catch {
@@ -289,9 +324,10 @@ export class Outbox {
     for (const { field, key, copy } of copies) {
       const now = this.read<Copy>(key);
       if (!now) continue;
-      if (same(now.v, copy.v)) this.store.removeItem(key);
       // Typed on while this was going out: the rest waits, on top of what is saved now.
-      else this.put(key, { v: mergeValue(field, copy.v, now.v, saved[field]), base: saved[field], at: now.at });
+      const rest = mergeValue(field, copy.v, now.v, saved[field]);
+      if (same(now.v, copy.v) || same(rest, saved[field])) this.store.removeItem(key);
+      else this.put(key, { v: rest, base: saved[field], at: now.at });
     }
     return { sent, saved, wrote: Boolean(made) || Object.keys(write).length > 0, older };
   }
@@ -327,7 +363,35 @@ export class Outbox {
     return this.ours(copy, now) ? copy.v : mergeValue(field, copy.base, copy.v, now);
   }
 
-  private keyOf(table: string, id: string, field: string) { return `${WAITING}${table}:${id}:${field}`; }
+  /** Under this tab's name, so another tab's copy of the same box is never written over. */
+  private mine(key: string) { return this.tabs.me ? `${key}:${this.tabs.me}` : key; }
+  /** Kept by a tab that is closed now, or by the version before this one, which named no tab. */
+  private left(tab: string, at: number): boolean { return tab === "" || this.tabs.gone(tab, at); }
+  private alone<T>(table: string, id: string, run: () => Promise<T>): Promise<T> {
+    return this.tabs.alone ? this.tabs.alone(`${table}:${id}`, run) : run();
+  }
+
+  /**
+   * Takes over what closed tabs left for this row. Not while an editor is open on it here: its box doesn't
+   * show that text, so typing on would drop it. It goes up by itself once the box closes.
+   */
+  private adopt(table: string, id: string): void {
+    if (this.open.has(`${table}:${id}`)) return;
+    for (const { field, tab, key } of this.kept(table, id)) {
+      if (tab === this.tabs.me) continue;
+      const theirs = this.read<Copy & NewRow>(key);
+      const own = this.keyOf(table, id, field);
+      const ours = this.read<Copy>(own);
+      this.store.removeItem(key);
+      if (!theirs) continue;
+      if (!ours || field === WHOLE) { if (!ours) this.put(own, theirs); continue; }
+      const [older, newer] = theirs.at < ours.at ? [theirs, ours] : [ours, theirs];
+      const both = WRITING.includes(field) ? mergeValue(field, older.base, newer.v, older.v) : newer.v;
+      this.put(own, { v: both, base: newer.base, at: newer.at, sent: [...(older.sent ?? []), ...(newer.sent ?? [])] });
+    }
+  }
+
+  private keyOf(table: string, id: string, field: string) { return this.mine(`${WAITING}${table}:${id}:${field}`); }
   private put(key: string, value: Copy | NewRow) { this.store.setItem(key, JSON.stringify(value)); }
   private read<T>(key: string): T | null {
     try {
@@ -337,26 +401,31 @@ export class Outbox {
       return null;
     }
   }
-  private keys(): string[] {
-    return Array.from({ length: this.store.length }, (_, i) => this.store.key(i)).filter((k): k is string => Boolean(k?.startsWith(WAITING)));
+  private keys(start: string): string[] {
+    return Array.from({ length: this.store.length }, (_, i) => this.store.key(i)).filter((k): k is string => Boolean(k?.startsWith(start)));
   }
+  /** Everything waiting that is this tab's to send: its own, and what closed tabs left. Another open tab sends its own. */
+  private kept(table?: string, id?: string): { key: string; table: string; id: string; field: string; tab: string; at: number }[] {
+    return this.keys(WAITING + (table ? `${table}:${id}:` : "")).map((key) => {
+      const [name, row, field, tab = ""] = key.slice(WAITING.length).split(":");
+      return { key, table: name, id: row, field, tab, at: this.read<{ at: number }>(key)?.at ?? 0 };
+    }).filter((c) => c.tab === this.tabs.me || this.left(c.tab, c.at));
+  }
+  /** This tab's own copies of a row's fields. */
   private copies(table: string, id: string): { field: string; key: string; copy: Copy }[] {
-    const start = `${WAITING}${table}:${id}:`;
-    return this.keys().filter((k) => k.startsWith(start) && k !== start + WHOLE)
-      .map((key) => ({ field: key.slice(start.length), key, copy: this.read<Copy>(key)! })).filter((c) => c.copy);
+    return this.kept(table, id).filter((c) => c.tab === this.tabs.me && c.field !== WHOLE)
+      .map(({ field, key }) => ({ field, key, copy: this.read<Copy>(key)! })).filter((c) => c.copy);
   }
   /** Every row with something waiting, and when it was last typed in. */
   private rows(): { table: string; id: string; at: number }[] {
     const all = new Map<string, { table: string; id: string; at: number }>();
-    for (const key of this.keys()) {
-      const [table, id] = key.slice(WAITING.length).split(":");
-      const at = this.read<{ at: number }>(key)?.at ?? 0;
+    for (const { table, id, at } of this.kept()) {
       const row = all.get(`${table}:${id}`);
       if (row) row.at = Math.max(row.at, at); else all.set(`${table}:${id}`, { table, id, at });
     }
     return [...all.values()];
   }
   private forget(table: string, id: string) {
-    for (const key of this.keys()) if (key.startsWith(`${WAITING}${table}:${id}:`)) this.store.removeItem(key);
+    for (const { key } of this.kept(table, id)) this.store.removeItem(key);
   }
 }

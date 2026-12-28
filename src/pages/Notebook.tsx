@@ -10,14 +10,15 @@
 // their own writing, where each line of text has its own rule.
 
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, type TouchEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SaveStatus, useAutosave, useCloseSaving, useSaveNow } from "../components/autosave.tsx";
+import { type MouseEvent, type ReactNode, type TouchEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SaveStatus, useAutosave, useCloseSaving, useCursor, useSaveNow } from "../components/autosave.tsx";
 import { ClaudeDraft, DraftsProvider } from "../components/drafts.tsx";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, FormatTag, Icon, Loading, Mult, useToast } from "../components/ui.tsx";
 import type { IntroCheck, PieceReading, TitleCheck } from "../lib/api.ts";
 import { savesTo } from "../lib/api.ts";
 import { linkHold } from "../lib/autosave.ts";
+import { placeOfTap } from "../lib/notes.ts";
 import { takePendingIdea } from "../lib/draft.ts";
 import { lengthRule } from "../lib/emotions.ts";
 import { compact, day } from "../lib/format.ts";
@@ -500,26 +501,38 @@ function PlanPage({ idea, plan, scores, save, goto, onEditAll }: PageProps) {
 function TitlePage({ idea, scores, save, box, keep }: PageProps) {
   const templates = useTemplates();
   const lengthGoal = lengthRule((templates.data ?? []).filter((t) => t.kind === "title" && t.active).map((t) => t.body));
-  const options = (idea.title_options ?? []).filter((t) => t.trim());
+  const saved = (idea.title_options ?? []).filter((t) => t.trim());
+  // While a box is open, a title taken from Claude goes into it: saved around it, the box would not know.
+  const [titleBox, setTitleBox] = useState<OpenBox | null>(null);
+  const [optionsBox, setOptionsBox] = useState<OpenBox | null>(null);
+  const options = optionsBox ? optionsBox.text.split("\n").map((t) => t.trim()).filter(Boolean) : saved;
+  const title = titleBox?.text.trim() || idea.title;
+  const put = (next: { title?: string; title_options: string[] }) => {
+    const rest: Partial<Idea> = {};
+    if (optionsBox) optionsBox.change(next.title_options.join("\n")); else rest.title_options = next.title_options;
+    if (next.title !== undefined) { if (titleBox) titleBox.change(next.title); else rest.title = next.title; }
+    if (Object.keys(rest).length) void save(rest);
+  };
+  const add = (t: string) => put({ title_options: [...options, t] });
   const count = (text: string) => {
     const bare = text.replace(/\s*#\S+/g, "").trim();
     const goal = lengthGoal ? (bare.length < lengthGoal.min || bare.length > lengthGoal.max ? `. Your title rules say ${lengthGoal.min} to ${lengthGoal.max}` : `, inside your ${lengthGoal.min} to ${lengthGoal.max}`) : "";
     return `${bare.length} characters${goal}${bare.length > 70 ? ". YouTube cuts titles off after about 60 to 70" : ""}.`;
   };
   /** Swaps an option in as the title, keeping the old title as an option. */
-  const use = (t: string) => void save({ title: t, title_options: [...options.filter((o) => o !== t), idea.title] });
+  const use = (t: string) => put({ title: t, title_options: [...options.filter((o) => o !== t), title] });
   const game = idea.topic?.trim() || scores?.game || null;
   return (
     <>
       <PaperText
         label="Your title" kind="line" strong value={idea.title} empty="Tap to write the title" required="Your title can't be empty, so the old one is kept." maxLength={200}
         below={(draft) => <small className="muted">{count(draft)}</small>} hint={<TemplateHint kind="title" />}
-        box={box("title")}
+        box={box("title")} onOpen={setTitleBox}
       />
       <p className="nb-help">{count(idea.title)}</p>
       <PaperText
-        label="Other titles to try" kind="lines" value={options.join("\n")} empty="Tap to write other titles, one per line"
-        box={box("title_options")}
+        label="Other titles to try" kind="lines" value={saved.join("\n")} empty="Tap to write other titles, one per line"
+        box={box("title_options")} onOpen={setOptionsBox}
         view={() => (
           <ul className="nb-options">
             {options.map((t) => (
@@ -530,16 +543,16 @@ function TitlePage({ idea, scores, save, box, keep }: PageProps) {
       />
       <div className="nb-card claude-card">
         <TitleHelper
-          draft={idea} game={game} kept={options}
+          draft={{ ...idea, title }} game={game} kept={options}
           onUse={(t) => use(t)}
-          onKeep={(t) => void save({ title_options: [...options, t] })}
+          onKeep={add}
         />
       </div>
       <div className="nb-card">
         <TitleScore
-          form={idea} kept={[idea.title, ...options]}
+          form={idea} kept={[title, ...options]}
           onScored={(check: TitleCheck) => keep({ title_check: check })}
-          onKeep={(t) => void save({ title_options: [...options, t] })}
+          onKeep={add}
         />
       </div>
     </>
@@ -624,8 +637,9 @@ function NotesPage({ idea, save, box, next }: PageProps & { next: ReactNode }) {
 }
 
 /** A writing box as tall as what is in it, so a long hook is never read through a small window. */
-function GrowingBox(props: { label: string; value: string; maxLength?: number; minHeight: number; onChange: (value: string) => void }) {
+function GrowingBox(props: { label: string; value: string; maxLength?: number; minHeight: number; cursorAt: number | null; onChange: (value: string) => void }) {
   const box = useRef<HTMLTextAreaElement>(null);
+  useCursor(box, true, props.cursorAt);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -633,6 +647,21 @@ function GrowingBox(props: { label: string; value: string; maxLength?: number; m
     el.style.height = `${Math.max(props.minHeight, el.scrollHeight + 2)}px`;
   }, [props.value, props.minHeight]);
   return <textarea ref={box} className="textarea" autoFocus aria-label={props.label} value={props.value} maxLength={props.maxLength} onChange={(e) => props.onChange(e.target.value)} />;
+}
+
+/** A box while it is open: what it holds, and a way to change it, for what else on its page writes in it. */
+interface OpenBox { text: string; change: (next: string) => void }
+
+/** Where on the page a tap landed, as a place in the text it shows. Null when the browser can't say. */
+function tapped(paper: HTMLElement, x: number, y: number, text: string): number | null {
+  const point = document.caretPositionFromPoint?.(x, y);
+  const range = point ? null : document.caretRangeFromPoint?.(x, y);
+  const node = point?.offsetNode ?? range?.startContainer, offset = point?.offset ?? range?.startOffset ?? 0;
+  if (!node || !paper.contains(node)) return null;
+  const before = document.createRange();
+  before.setStart(paper, 0);
+  before.setEnd(node, offset);
+  return placeOfTap(text, before.toString(), node.nodeType === Node.TEXT_NODE && (offset === 0 || node.textContent?.[offset - 1] === "\n"));
 }
 
 interface PaperProps {
@@ -646,6 +675,8 @@ interface PaperProps {
   onSet?: (value: string) => void;
   /** Told when the box opens and closes. */
   onWriting?: (open: boolean) => void;
+  /** Given the box while it is open, null when it closes. */
+  onOpen?: (box: OpenBox | null) => void;
   /** Why the writing as it stands can't be saved yet (it keeps the old text), or null. */
   hold?: (draft: string) => string | null;
   hint?: ReactNode;
@@ -675,15 +706,18 @@ interface PaperProps {
 
 /**
  * One part of a page. The owner's writing sits on ruled lines, one rule under each line of text; tap it
- * (or Write) and a box opens in its place. What is typed saves itself a second after the owner stops, and
+ * (or Write) and a box opens in its place, with the cursor where it was tapped. What is typed saves itself a second after the owner stops, and
  * at once when the box closes or the page turns; Done closes it. Boxes in a note tick without opening it.
  */
 function PaperText(props: PaperProps) {
   const [open, setOpen] = useState(false);
+  // Null: after the last word.
+  const [cursorAt, setCursorAt] = useState<number | null>(null);
   const value = props.value ?? "";
-  const onPaper = (e: { target: EventTarget }) => {
+  const onPaper = (e: MouseEvent<HTMLElement>) => {
     // A box being ticked, a link or a button on the page is not a tap to write.
     if ((e.target as HTMLElement).closest("label, input, a, button")) return;
+    setCursorAt(value && !props.view ? tapped(e.currentTarget, e.clientX, e.clientY, value) : null);
     setOpen(true);
   };
   const what = props.label.toLowerCase();
@@ -691,11 +725,11 @@ function PaperText(props: PaperProps) {
     <section className={props.heading || props.bare ? "nb-section whole" : "nb-section"}>
       <div className="nb-section-head">
         {props.heading ? <h2 className="nb-h">{props.label}</h2> : <h3 className={props.bare ? "sr" : undefined}>{props.label}</h3>}
-        {!open ? <button type="button" className="btn btn-small" onClick={() => setOpen(true)} aria-label={`${value ? "Edit" : "Write"} ${what}`}>{value ? "Edit" : "Write"}</button> : null}
+        {!open ? <button type="button" className="btn btn-small" onClick={() => { setCursorAt(null); setOpen(true); }} aria-label={`${value ? "Edit" : "Write"} ${what}`}>{value ? "Edit" : "Write"}</button> : null}
       </div>
       {props.under}
       {open ? (
-        <PaperEditing {...props} onDone={() => setOpen(false)} />
+        <PaperEditing {...props} cursorAt={cursorAt} onDone={() => setOpen(false)} />
       ) : (
         <>
           {value && props.view ? (
@@ -718,7 +752,7 @@ function PaperText(props: PaperProps) {
 }
 
 /** The open box: saves as the owner types, and once more when it closes (Done, a page turn, leaving the app). */
-function PaperEditing(props: PaperProps & { onDone: () => void }) {
+function PaperEditing(props: PaperProps & { cursorAt: number | null; onDone: () => void }) {
   const [opened] = useState(() => props.box.open());
   const { field } = props.box;
   const closeSaving = useCloseSaving();
@@ -742,16 +776,21 @@ function PaperEditing(props: PaperProps & { onDone: () => void }) {
     return () => props.onWriting?.(false);
     // Once, while the box is open.
   }, []);
+  const { onOpen } = props;
+  useEffect(() => onOpen?.({ text: draft, change }), [draft, onOpen]);
+  useEffect(() => () => onOpen?.(null), [onOpen]);
+  const line = useRef<HTMLInputElement>(null);
+  useCursor(line, props.kind === "line", props.cursorAt);
   const done = async () => { if (await closeSaving(saver)) props.onDone(); };
   return (
     <>
       <div className="nb-writing">
         {props.kind === "note" ? (
-          <NotesBox label={props.label} value={draft} onChange={change} alwaysEdit grow autoFocus minHeight={props.minHeight ?? 120} maxLength={props.maxLength} />
+          <NotesBox label={props.label} value={draft} onChange={change} alwaysEdit grow autoFocus cursorAt={props.cursorAt} minHeight={props.minHeight ?? 120} maxLength={props.maxLength} />
         ) : props.kind === "lines" ? (
-          <GrowingBox label={props.label} value={draft} maxLength={props.maxLength} minHeight={props.minHeight ?? 140} onChange={change} />
+          <GrowingBox label={props.label} value={draft} maxLength={props.maxLength} minHeight={props.minHeight ?? 140} cursorAt={props.cursorAt} onChange={change} />
         ) : (
-          <input className="input" autoFocus aria-label={props.label} type={props.inputType ?? "text"} value={draft} maxLength={props.maxLength} onChange={(e) => change(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void done(); }} />
+          <input ref={line} className="input" autoFocus aria-label={props.label} type={props.inputType ?? "text"} value={draft} maxLength={props.maxLength} onChange={(e) => change(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void done(); }} />
         )}
         {props.below?.(draft)}
         {props.hint}

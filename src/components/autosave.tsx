@@ -2,7 +2,7 @@
 // How saving works is in `src/lib/autosave.ts`; what waits on the device is in `src/lib/outbox.ts`.
 
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type AutosaveTable, resumeUnsaved, saveFields, unsavedWaiting } from "../lib/api.ts";
 import { askBeforeClosing, type Autosave, Autosaver, autosaveView, type AutosaveSpec, caretAfter, type Row, type SaveState } from "../lib/autosave.ts";
 import { same } from "../lib/outbox.ts";
@@ -83,6 +83,17 @@ export function useAutosave<F>(spec: AutosaveSpec<F>, start: { id: string | null
   }, [saver]);
 
   return Object.defineProperty(autosaveView(saver, saver.state), "value", { get: () => saver.value }) as Autosave<F> & { readonly value: F };
+}
+
+/** Puts the cursor in a box that opens with writing in it: where the page was tapped (`at`), else after the last word. */
+export function useCursor(box: RefObject<HTMLInputElement | HTMLTextAreaElement | null>, on = true, at?: number | null): void {
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!on || !el) return;
+    const place = at ?? el.value.length;
+    el.setSelectionRange(place, place);
+    // Once, as the box opens.
+  }, []);
 }
 
 /** A form that saves itself: what it holds now, ways to change it, and its saver. */
@@ -184,9 +195,10 @@ export function useResumeUnsaved(): void {
   latest.current = { queryClient, toast };
   useEffect(() => {
     const run = async (age: number) => {
-      if (resuming || unsavedWaiting() === 0) return;
+      if (resuming) return;
       resuming = true;
       try {
+        if ((await unsavedWaiting()) === 0) return;
         const { sent, older } = await resumeUnsaved(age);
         if (sent > 0) latest.current.toast("Saved what you wrote while offline.");
         if (older.length) latest.current.toast(`A newer version was saved on another device, so that one was kept. What you typed here was: "${older.join('", "')}"`);

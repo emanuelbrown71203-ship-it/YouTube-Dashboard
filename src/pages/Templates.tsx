@@ -215,7 +215,7 @@ export function TemplateHint({ kind }: { kind: TemplateKind }) {
 }
 
 /** Inside the idea editor: the AI's reading of the idea against the templates. */
-export function TemplateScore(props: { idea: IdeaDraft; dirty: boolean; onChecked: (check: TemplateCheck, at: string) => void }) {
+export function TemplateScore(props: { idea: IdeaDraft; waits: string | null; onChecked: (check: TemplateCheck, at: string) => void }) {
   const toast = useToast();
   const templates = useTemplates();
   const [busy, setBusy] = useState(false);
@@ -269,11 +269,11 @@ export function TemplateScore(props: { idea: IdeaDraft; dirty: boolean; onChecke
         </ul>
       ) : null}
       <div className="row-wrap" style={{ marginTop: 10, gap: 10 }}>
-        <button type="button" className="btn btn-small" disabled={busy || !props.idea.id || props.dirty} onClick={() => void run()}>
+        <button type="button" className="btn btn-small" disabled={busy || Boolean(props.waits)} onClick={() => void run()}>
           {busy ? "Checking" : check ? "Check again" : `Check against my ${active.length === 1 ? "template" : `${active.length} templates`}`}
         </button>
         <span className="small muted">
-          {!props.idea.id ? "Give the idea a title first, then check it." : props.dirty ? "Saving your changes first…" : check && props.idea.template_checked_at ? `Checked ${ago(props.idea.template_checked_at)}. The AI reads only the text of the idea.` : "The AI reads the idea's title, hook and thumbnail idea. It uses your Claude key."}
+          {props.waits ? props.waits : check && props.idea.template_checked_at ? `Checked ${ago(props.idea.template_checked_at)}. The AI reads only the text of the idea.` : "The AI reads the idea's title, hook and thumbnail idea. It uses your Claude key."}
         </span>
       </div>
     </div>

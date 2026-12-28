@@ -412,3 +412,10 @@ export function askBeforeClosing(s: { id: string | null; blocked: boolean; state
   if (s.state.held) return `${s.state.held} Close anyway?`;
   return null;
 }
+
+/** Why the AI can't check an idea right now, or null when it can: it reads the idea as saved. */
+export function checkWaits(id: string | null | undefined, state: SaveState): string | null {
+  if (!id) return "Give the idea a title first, then check it.";
+  if (state.status === "failed") return "Your last changes aren't saved yet, so it can't be checked. You can once it says Saved.";
+  return state.status === "waiting" || state.status === "saving" ? "Saving your changes first…" : null;
+}

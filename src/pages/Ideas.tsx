@@ -3,7 +3,7 @@ import { Planner, Tabs } from "./Growth.tsx";
 import { useSuggestions } from "./Suggested.tsx";
 import { claudeLine } from "../lib/suggestions.ts";
 import { MAKE_TABS } from "../lib/sections.ts";
-import { ScoreChips, ScorePanel, TitleHelper, useAutoResearch, useCovered, useDraftScores, useFound, useIdeaChecking, useIdeaScores } from "./Pulse.tsx";
+import { ScoreChips, ScorePanel, TitleHelper, useAutoResearch, useCovered, useDraftScores, useFound, useIdeaChecking, useIdeaScores, useNaming } from "./Pulse.tsx";
 import { IntroMaker } from "./IntroMaker.tsx";
 import { IntroScore } from "./IntroScore.tsx";
 import { MyThumbnails } from "./MyThumbnails.tsx";
@@ -21,7 +21,7 @@ import { IdeaRefs, RefStrip, useIdeaRefs } from "./Thumbnails.tsx";
 import { addIdeaRef } from "../lib/api.ts";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { SaveStatus, useAutosaveForm, useCloseSaving, useSaveNow } from "../components/autosave.tsx";
-import { ideaHold, ideaReady, ideaRow, type Row } from "../lib/autosave.ts";
+import { checkWaits, ideaHold, ideaReady, ideaRow, type Row } from "../lib/autosave.ts";
 import { ClaudeDraft, draftsKey, DraftsProvider, keepPendingDrafts } from "../components/drafts.tsx";
 import { NotesBox } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Icon, Loading, Mult, Segmented, useToast } from "../components/ui.tsx";
@@ -141,9 +141,11 @@ export function Ideas() {
     }
     return [...counts.values()].sort((a, b) => b.n - a.n).slice(0, 6);
   }, [ideas.data, scores, covered.data]);
-  const research = useAutoResearch(needs);
+  // Not while a title or a game is half typed in the editor: it is saved as it stands, but not looked up.
+  const [naming, setNaming] = useState(false);
+  const research = useAutoResearch(naming ? [] : needs);
   // Each idea is also searched for by itself; the server does that a few at a time once it is asked.
-  const checking = useIdeaChecking(ideas.data ?? []);
+  const checking = useIdeaChecking(ideas.data ?? [], naming);
   // By game, by stage, or by date (the upload planner). An old Planner link asks for the date view.
   const [view, setView] = useState<BoardView>(() => asView(remembered("yt-ideas-view")) ?? "game");
   const askedView = asView(route.query.get("view"));
@@ -408,7 +410,7 @@ export function Ideas() {
       )}
 
       {importing ? <ImportIdeas onClose={() => setImporting(false)} onAdded={() => void reload()} /> : null}
-      {editing ? <IdeaEditor key={editorKey} draft={editing} games={games} start={startAt} onClose={() => { setEditing(null); setStartAt(null); }} onChanged={reload} onOpen={setEditing} /> : null}
+      {editing ? <IdeaEditor key={editorKey} draft={editing} games={games} start={startAt} onClose={() => { setEditing(null); setStartAt(null); }} onChanged={reload} onOpen={setEditing} onNaming={setNaming} /> : null}
     </>
   );
 }
@@ -422,6 +424,8 @@ export function IdeaEditor(props: {
   draft: IdeaDraft; games: string[]; start?: Place | null; onClose: () => void; onChanged: () => Promise<void>; onOpen: (draft: IdeaDraft) => void;
   /** Told a new idea's id once it is made (the notebook turns to a new idea's first page). */
   onSaved?: (id: string) => void;
+  /** Told while a title or a game is half typed or not saved yet, so nothing is looked up for it. */
+  onNaming?: (on: boolean) => void;
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -477,6 +481,13 @@ export function IdeaEditor(props: {
   }, [form.id, form.pending_refs, form.pending_drafts]);
   // Changes not saved yet (the AI checks and scores wait for them).
   const dirty = !form.id || saver.state.status === "waiting" || saver.state.status === "saving" || saver.state.status === "failed";
+  const { naming, typing, done: named } = useNaming();
+  const unnamed = naming || saver.state.status === "waiting" || saver.state.status === "saving";
+  const { onNaming } = props;
+  useEffect(() => {
+    onNaming?.(unnamed);
+    return () => onNaming?.(false);
+  }, [unnamed, onNaming]);
   // The one next step for a video being made, and the part of the editor it is done in. Opened from
   // "Do it" on Making now, that part starts open; "Go" opens it and scrolls to it.
   const counts = usePieceCounts();
@@ -586,7 +597,7 @@ export function IdeaEditor(props: {
       >
         <label className="field">
           <span>Title</span>
-          <input className="input" value={title} onChange={(e) => set("title", e.target.value)} maxLength={200} autoFocus={!form.id} />
+          <input className="input" value={title} onChange={(e) => { typing(); set("title", e.target.value); }} onBlur={named} maxLength={200} autoFocus={!form.id} />
           <small>
             {bare.length} characters
             {lengthGoal ? (bare.length < lengthGoal.min || bare.length > lengthGoal.max ? `. Your title rules say ${lengthGoal.min} to ${lengthGoal.max}` : `, inside your ${lengthGoal.min} to ${lengthGoal.max}`) : ""}
@@ -601,11 +612,11 @@ export function IdeaEditor(props: {
           {props.games.length ? (
             <div className="row-wrap" style={{ gap: 6 }}>
               {props.games.map((g) => (
-                <button key={g} type="button" className="chip" aria-pressed={form.topic === g} onClick={() => set("topic", form.topic === g ? null : g)}>{g}</button>
+                <button key={g} type="button" className="chip" aria-pressed={form.topic === g} onClick={() => { named(); set("topic", form.topic === g ? null : g); }}>{g}</button>
               ))}
             </div>
           ) : null}
-          <input className="input" value={form.topic ?? ""} onChange={(e) => set("topic", e.target.value || null)} placeholder="Or type another game or topic" aria-label="Game or topic" maxLength={80} />
+          <input className="input" value={form.topic ?? ""} onChange={(e) => { typing(); set("topic", e.target.value || null); }} onBlur={named} placeholder="Or type another game or topic" aria-label="Game or topic" maxLength={80} />
           {!form.topic && guess ? (
             <small>It reads like <button type="button" className="th-sort" style={{ textDecoration: "underline" }} onClick={() => set("topic", guess)}>{guess}</button>: tap to file it there.</small>
           ) : null}
@@ -656,9 +667,9 @@ export function IdeaEditor(props: {
         })()}
 
         <Fold title="Scores" summary={scoreSummary}>
-          <ScorePanel draft={form} dirty={dirty} />
+          <ScorePanel draft={form} dirty={dirty} hold={unnamed} />
           <TemplateScore
-            idea={form} dirty={dirty}
+            idea={form} waits={checkWaits(form.id, saver.state)}
             onChecked={(check, at) => { shown({ template_check: check, template_checked_at: at }); void props.onChanged(); }}
           />
         </Fold>

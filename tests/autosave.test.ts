@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Autosaver, autosaveView, type AutosaveSpec, type Row, askBeforeClosing, caretAfter, ideaHold, ideaReady, ideaRow, linkHold } from "../src/lib/autosave.ts";
+import { Autosaver, autosaveView, type AutosaveSpec, type Row, type SaveState, askBeforeClosing, caretAfter, checkWaits, ideaHold, ideaReady, ideaRow, linkHold } from "../src/lib/autosave.ts";
+import { placeOfTap } from "../src/lib/notes.ts";
 import type { IdeaDraft } from "../src/lib/types.ts";
 
 type Form = { title: string; hook: string | null };
@@ -63,6 +64,40 @@ describe("The cursor when another device's text comes into the box", () => {
   });
   it("goes no further than the text when its line is gone", () => {
     expect(caretAfter("one two", 7, "x")).toBe(1);
+  });
+});
+
+describe("The cursor when a page is tapped to write on it", () => {
+  /** What the page shows (bullets and boxes are drawn, not written) up to the tap, and where that is in the text (the |). */
+  const lands = (text: string, shown: string, startOfLine = false) => {
+    const at = placeOfTap(text.replace("|", ""), shown, startOfLine);
+    expect(`${text.replace("|", "").slice(0, at)}|${text.replace("|", "").slice(at)}`).toBe(text);
+  };
+  it("lands where it was tapped, whatever the page leaves out", () => {
+    lands("Beat one\nBeat t|wo\nBeat three", "Beat oneBeat t");
+    lands("- [x] Buy the game\n- [ ] Film the b|oss\n  - no hits", "Buy the gameFilm the b");
+    lands("Intro\n\n\n- Fir|st", "IntroFir");
+  });
+  it("past the end of a line is the end of that line, and on its first letter is its start", () => {
+    lands("Beat one|\nBeat two", "Beat one");
+    lands("Beat one\n|Beat two", "Beat one", true);
+    lands("- one\n- |two", "one", true);
+    lands("|Beat one", "", true);
+  });
+  it("is never past the end of the writing", () => {
+    lands("Beat one|", "Beat one and more that is not there");
+  });
+});
+
+describe("Why a check has to wait for a save", () => {
+  const state = (status: SaveState["status"]): SaveState => ({ status, held: null, needs: null });
+  it("says saving only while it is saving, and says so when it didn't go through", () => {
+    expect(checkWaits("a", state("saved"))).toBeNull();
+    expect(checkWaits("a", state("idle"))).toBeNull();
+    expect(checkWaits("a", state("waiting"))).toBe("Saving your changes first…");
+    expect(checkWaits("a", state("saving"))).toBe("Saving your changes first…");
+    expect(checkWaits("a", state("failed"))).toBe("Your last changes aren't saved yet, so it can't be checked. You can once it says Saved.");
+    expect(checkWaits(null, state("idle"))).toBe("Give the idea a title first, then check it.");
   });
 });
 

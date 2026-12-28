@@ -536,9 +536,19 @@ free and the owner has said to use them whenever a score needs them.
   `useSaveNow`, which sends only what changed (sending the title along once
   put an old title back). A box opens on what still waits on the device, then
   brings in newer saved text when it opens and when the owner comes back to
-  the app; the cursor stays where they are typing (`caretAfter`). What could
-  not be sent goes up when the app opens, the connection or the owner comes
-  back, and every half minute.
+  the app; the cursor stays where they are typing (`caretAfter`). A box opens
+  with the cursor where the page was tapped (`placeOfTap`), else after the last
+  word (`useCursor`). What could not be sent goes up when the app opens, the
+  connection or the owner comes back, and every half minute.
+  Two tabs of one browser are like two devices: each keeps its copies under its
+  own name (`OpenTabs` in `src/lib/api.ts`, a browser lock held while the tab is
+  open), they save one at a time, and what a closed tab left is taken over by
+  the next one, except while a box is open on that row (`Outbox.adopt`). Never
+  keep unsaved text under a name two tabs share: one wrote over the other's.
+  Anything else on a page that writes into a box (Claude's titles) goes into the
+  open box (`PaperText`'s `onOpen`), never around it. A title or a game is saved
+  half typed but never searched for half typed: the board starts no YouTube
+  lookup until the owner leaves the box and it is saved (`useNaming`).
   A new idea becomes a row once it has a title (a goal once it has a number
   or a name, a test once it has a video and what, a template or script once
   it has a name and a body), under an id chosen in the browser, so it is made

@@ -6,7 +6,7 @@ import type { Database, Json } from "./database.types.ts";
 import type { Draft, DraftPart, IntroItem, NewDraft } from "./drafts.ts";
 import type { Emotion } from "./emotions.ts";
 import { ideaRow, type Row } from "./autosave.ts";
-import { type KeyStore, Outbox, type OutboxDb, type Pushed, roomy } from "./outbox.ts";
+import { type KeyStore, Outbox, type OutboxDb, type Pushed, roomy, type Tabs } from "./outbox.ts";
 import { FUNCTION_URL, supabase, SUPABASE_KEY } from "./supabase.ts";
 import type {
   Channel, Connection, CreatorVideo, DailyRow, FormatDailyRow, Idea, IdeaDraft, KeywordResponse, KeywordRow, MyFormat,
@@ -518,8 +518,49 @@ function deviceStorage(): KeyStore | null {
   }
 }
 
+/**
+ * This browser's tabs. Each holds a lock under its own name for as long as it is open, so what a closed (or
+ * crashed) one left unsaved can be told from what an open one is still typing.
+ */
+class OpenTabs implements Tabs {
+  readonly me = crypto.randomUUID().slice(0, 8);
+  private readonly locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  private seen = { names: new Set<string>(), at: 0 };
+
+  constructor() {
+    this.locks?.request(`yt-tab:${this.me}`, () => new Promise<never>(() => {})).catch(() => { /* the tab is closing */ });
+    void this.look();
+  }
+  /** Sees which tabs are open now. */
+  async look(): Promise<void> {
+    const at = Date.now();
+    const held = await this.locks?.query().then((q) => q.held ?? [], () => null);
+    if (held) this.seen = { names: new Set(held.map((l) => l.name ?? "")), at };
+  }
+  /** Not open when last looked, which was after it wrote this. An old browser can't say: then it counts as closed. */
+  gone(tab: string, at: number): boolean {
+    return !this.locks || (at < this.seen.at && !this.seen.names.has(`yt-tab:${tab}`));
+  }
+  /** One save of a row at a time across the tabs. A tab that hangs on to its turn is not waited for. */
+  async alone<T>(name: string, run: () => Promise<T>): Promise<T> {
+    if (!this.locks) return run();
+    let mine = false;
+    const enough = new AbortController();
+    const timer = window.setTimeout(() => enough.abort(), 5000);
+    try {
+      return await this.locks.request(`yt-save:${name}`, { signal: enough.signal }, () => { mine = true; return run(); });
+    } catch (err) {
+      if (mine) throw err;
+      return run();
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+}
+const tabs = new OpenTabs();
+
 /** Everything typed here and not saved yet. All autosaves go out through it. */
-const outbox = new Outbox(roomy(deviceStorage()), outboxDb);
+const outbox = new Outbox(roomy(deviceStorage()), outboxDb, Date.now, tabs);
 
 /**
  * Saves fields the owner changed (typing, a tick, a stage). They stay on this device until the save has gone
@@ -571,7 +612,11 @@ export const withUnsaved = <T extends { id: string }>(name: AutosaveTable, rows:
 
 /** Sends what was typed on this device but not saved. `age` leaves what was typed in the last moments alone. */
 export const resumeUnsaved = (age = 0) => outbox.resume(age);
-export const unsavedWaiting = () => outbox.waiting();
+/** How much waits here to be saved, with what a tab closed since has left. */
+export const unsavedWaiting = async (): Promise<number> => {
+  await tabs.look();
+  return outbox.waiting();
+};
 
 /** One idea as saved now (null when it is not there), after any save of it already on its way. */
 export const getIdea = (id: string): Promise<Idea | null> => outbox.inTurn("yt_ideas", id, async () => {

@@ -121,3 +121,22 @@ export function toggleMarker(value: string, start: number, end: number, kind: "b
   }
   return { value: out, start: from, end: from + changed.join("\n").length };
 }
+
+/**
+ * Where in a note's text a tap on the page landed. `shown` is what the page shows before the tap: the same
+ * letters, without the markers, the indents and the blank lines, so it is the letters that are counted.
+ * `startOfLine`: the tap was on the first letter of a line, not past the end of the one before.
+ */
+export function placeOfTap(text: string, shown: string, startOfLine = false): number {
+  let left = shown.replace(/\s/g, "").length + (startOfLine ? 1 : 0);
+  let from = 0;
+  for (const line of text.split("\n")) {
+    const m = ITEM.exec(line);
+    for (let i = m ? line.length - m[3].length : 0; i <= line.length; i++) {
+      if (left === 0) return from + i;
+      if (i < line.length && /\S/.test(line[i]) && --left === 0 && startOfLine) return from + i;
+    }
+    from += line.length + 1;
+  }
+  return text.length;
+}

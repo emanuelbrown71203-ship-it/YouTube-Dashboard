@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Row } from "../src/lib/autosave.ts";
+import { Autosaver, type AutosaveSpec, type Row } from "../src/lib/autosave.ts";
 import { type KeyStore, mergeText, mergeValue, Outbox, type OutboxDb, roomy } from "../src/lib/outbox.ts";
 
 /** A Storage stand-in for the tests. */
@@ -198,6 +198,28 @@ describe("What waits on the device to be saved", () => {
     expect(box.unsaved(T, "i2")).toBeNull();
   });
 
+  it("a list read back with the words already in it leaves nothing waiting", () => {
+    const { db } = database({ a: { hook: "Old" } });
+    const out = new Outbox(memory(), db);
+    out.keep(T, "a", { hook: "Old\nMine" }, { hook: "Old" });
+    expect(out.overlay(T, [{ id: "a", hook: "Old\nTheirs\nMine" }])[0].hook).toBe("Old\nTheirs\nMine");
+    expect(out.waiting()).toBe(0);
+  });
+
+  it("a list read again while a save goes out leaves nothing waiting once it is saved", async () => {
+    const { db, rows, hold } = database({ a: { hook: "Old\nTheirs" } });
+    const out = new Outbox(memory(), db);
+    out.keep(T, "a", { hook: "Old\nMine" }, { hook: "Old" });
+    const open = hold();
+    const going = out.push(T, "a");
+    await tick();
+    out.overlay(T, [{ id: "a", hook: "Old\nTheirs" }]);
+    open();
+    await going;
+    expect(rows.a.hook).toBe("Old\nTheirs\nMine");
+    expect(out.waiting()).toBe(0);
+  });
+
   it("the same moment written two ways is not a change", async () => {
     const st = memory(); const d = database({ i1: { picked_at: "2026-12-28T10:00:00+00:00", status: "idea" } });
     const box = new Outbox(st, d.db);
@@ -322,5 +344,145 @@ describe("A device with no room left", () => {
     const box = new Outbox(roomy(null), database().db);
     box.keep(T, "i1", { hook: "a" }, { hook: null });
     expect(box.waiting()).toBe(1);
+  });
+});
+
+describe("Two tabs of the same browser", () => {
+  /** Tabs share the device's storage and the database. `close` is a tab that is gone without saving. */
+  const browser = (rows: Record<string, Row>) => {
+    const store = memory(), d = database(rows), closed = new Set<string>();
+    let turn: Promise<unknown> = Promise.resolve();
+    const alone = <R,>(_name: string, run: () => Promise<R>): Promise<R> => {
+      const next = turn.catch(() => {}).then(run);
+      turn = next;
+      return next;
+    };
+    const tab = (me: string) => new Outbox(store, d.db, () => 1000, { me, gone: (t) => closed.has(t), alone });
+    return { ...d, store, tab, close: (me: string) => { closed.add(me); } };
+  };
+  /** The hook's box, open in one tab. */
+  const box = (out: Outbox, hook: string | null) => new Autosaver<{ hook: string }>((): AutosaveSpec<{ hook: string }> => ({
+    row: (f) => ({ hook: f.hook || null }),
+    apply: (f, fields) => ("hook" in fields ? { hook: String(fields.hook ?? "") } : f),
+    keep: (id, fields, base) => out.keep(T, id, fields, base),
+    unsaved: (id) => out.unsaved(T, id),
+    patch: (id, fields, base) => { out.keep(T, id, fields, base); return out.push(T, id, Object.keys(fields)); },
+  }), { id: "a", form: { hook: hook ?? "" } });
+
+  it("each keeps its own typing: one never replaces the other's before it is saved", async () => {
+    const b = browser({ a: { hook: "First line" } });
+    const one = b.tab("one"), two = b.tab("two");
+    one.keep(T, "a", { hook: "First line\nTyped in tab one" }, { hook: "First line" });
+    two.keep(T, "a", { hook: "Before it all\nFirst line" }, { hook: "First line" });
+    await two.push(T, "a");
+    await one.push(T, "a");
+    expect(b.rows.a.hook).toBe("Before it all\nFirst line\nTyped in tab one");
+    expect(b.store.keys()).toEqual([]);
+  });
+
+  it("typed in turns, nothing is lost and no line is there twice", async () => {
+    const b = browser({ a: { hook: "First line" } });
+    const one = box(b.tab("one"), "First line"), two = box(b.tab("two"), "First line");
+    one.change({ hook: "First line\nOne says" });
+    two.change({ hook: "Two says\nFirst line" });
+    await Promise.all([one.flush(), two.flush()]);
+    one.change({ hook: one.value.hook.replace("One says", "One says hello") });
+    await one.flush();
+    two.change({ hook: two.value.hook.replace("Two says", "Two says hi") });
+    await two.flush();
+    expect(b.rows.a.hook).toBe("Two says hi\nFirst line\nOne says hello");
+    expect(two.value.hook).toBe(b.rows.a.hook);
+    one.dispose(); two.dispose();
+  });
+
+  it("saves at the same instant take turns", async () => {
+    const b = browser({ a: { hook: null } });
+    const one = b.tab("one"), two = b.tab("two");
+    one.keep(T, "a", { hook: "One" }, { hook: null });
+    two.keep(T, "a", { hook: "Two" }, { hook: null });
+    const open = b.hold();
+    const both = Promise.all([one.push(T, "a"), two.push(T, "a")]);
+    await tick();
+    open();
+    await both;
+    expect(b.rows.a.hook).toBe("One\nTwo");
+  });
+
+  it("a tab still open sends its own; one that was closed is picked up by the next, in lists, boxes and saves", async () => {
+    const b = browser({ a: { hook: "Old", notes: null } });
+    const one = b.tab("one"), two = b.tab("two");
+    one.keep(T, "a", { hook: "Old\nTyped in tab one" }, { hook: "Old" });
+    expect(two.waiting()).toBe(0);
+    expect(two.unsaved(T, "a")).toBeNull();
+    expect(await two.resume()).toEqual({ sent: 0, older: [] });
+    expect(one.waiting()).toBe(1);
+    b.close("one");
+    expect(two.waiting()).toBe(1);
+    expect(two.overlay(T, [{ id: "a", hook: "Old" }])[0].hook).toBe("Old\nTyped in tab one");
+    expect(two.unsaved(T, "a")?.fields).toEqual({ hook: "Old\nTyped in tab one" });
+    expect((await two.resume()).sent).toBe(1);
+    expect(b.rows.a.hook).toBe("Old\nTyped in tab one");
+    expect(b.store.keys()).toEqual([]);
+  });
+
+  it("a box that was open before the other tab closed keeps both texts", async () => {
+    const b = browser({ a: { hook: "Old" } });
+    const one = b.tab("one"), two = b.tab("two");
+    const release = two.busy(T, "a");
+    one.keep(T, "a", { hook: "Old\nTyped in tab one" }, { hook: "Old" });
+    b.close("one");
+    two.overlay(T, [{ id: "a", hook: "Old" }]);
+    two.keep(T, "a", { hook: "Typed in tab two\nOld" }, { hook: "Old" });
+    await two.push(T, "a", ["hook"]);
+    release();
+    await two.resume();
+    expect(b.rows.a.hook).toBe("Typed in tab two\nOld\nTyped in tab one");
+    expect(b.store.keys()).toEqual([]);
+  });
+
+  it("text left on the device by the version before this one is still sent", async () => {
+    const b = browser({ a: { hook: "Old" } });
+    new Outbox(b.store, b.db, () => 1000).keep(T, "a", { hook: "Old\nLeft behind" }, { hook: "Old" });
+    const two = b.tab("two");
+    expect(two.unsaved(T, "a")?.fields).toEqual({ hook: "Old\nLeft behind" });
+    await two.resume();
+    expect(b.rows.a.hook).toBe("Old\nLeft behind");
+    expect(b.store.keys()).toEqual([]);
+  });
+
+  it("a new one begun in a closed tab is made by the next; one still being made elsewhere is left alone", async () => {
+    const b = browser({});
+    const one = b.tab("one"), two = b.tab("two");
+    one.keepNew(T, "new", { title: "Begun in tab one" });
+    expect((await two.resume()).sent).toBe(0);
+    b.close("one");
+    expect((await two.resume()).sent).toBe(1);
+    expect(b.rows.new.title).toBe("Begun in tab one");
+    expect(b.store.keys()).toEqual([]);
+  });
+
+  it("two new forms with no title yet don't share one draft; a closed tab's is offered once", () => {
+    const b = browser({});
+    const one = b.tab("one"), two = b.tab("two"), three = b.tab("three");
+    one.keepDraft(T, { hook: "One's idea" });
+    expect(two.draft(T)).toBeNull();
+    two.keepDraft(T, { hook: "Two's idea" });
+    expect(one.draft(T)).toEqual({ hook: "One's idea" });
+    two.keepDraft(T, null);
+    expect(one.draft(T)).toEqual({ hook: "One's idea" });
+    b.close("one");
+    expect(two.draft(T)).toEqual({ hook: "One's idea" });
+    expect(three.draft(T)).toBeNull();
+    two.keepDraft(T, null);
+    expect(b.store.keys()).toEqual([]);
+  });
+
+  it("a draft left by the version before this one opens the next new form", () => {
+    const b = browser({});
+    new Outbox(b.store, b.db).keepDraft(T, { hook: "From before" });
+    const two = b.tab("two");
+    expect(two.draft(T)).toEqual({ hook: "From before" });
+    two.keepDraft(T, null);
+    expect(b.store.keys()).toEqual([]);
   });
 });

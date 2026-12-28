@@ -1,7 +1,7 @@
 // Idea scores, the first 48 hours of an upload, and the weekly note.
 
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useDraftScope } from "../components/drafts.tsx";
 import { EmotionTags, useToast } from "../components/ui.tsx";
 import { coverGame, getCoveredGames, getFoundVideos, getIdeaChecks, startIdeaChecks, suggestTitles } from "../lib/api.ts";
@@ -116,11 +116,32 @@ export function marketFor(
 
 let lastKick = 0;
 
+/** A title or a game left alone this long is taken as finished, even with the cursor still in its box. */
+const NAMED_AFTER = 120_000;
+
+/**
+ * Whether the owner is still in the middle of an idea's title or game. It saves as they type, but YouTube is
+ * not searched for half a title: `typing` on every change, `done` when they leave the box.
+ */
+export function useNaming(): { naming: boolean; typing: () => void; done: () => void } {
+  const [naming, setNaming] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const done = () => { window.clearTimeout(timer.current); setNaming(false); };
+  const typing = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(done, NAMED_AFTER);
+    setNaming(true);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return { naming, typing, done };
+}
+
 /**
  * Has the dashboard check every idea that is waiting, and says how many are left. The checking runs
- * on the server, a few ideas a minute; this only starts it and watches the answers arrive.
+ * on the server, a few ideas a minute; this only starts it and watches the answers arrive. `hold`: a title
+ * is still being typed, so nothing is started until it is finished and saved.
  */
-export function useIdeaChecking(ideas: (ScoredIdea & { status?: string })[]) {
+export function useIdeaChecking(ideas: (ScoredIdea & { status?: string })[], hold = false) {
   const first = useIdeaChecks();
   const waiting = useMemo(
     () => (first.data ? ideas.filter((i) => i.status !== "published" && marketFor(i, first.data) === null).length : 0),
@@ -129,7 +150,7 @@ export function useIdeaChecking(ideas: (ScoredIdea & { status?: string })[]) {
   const checks = useIdeaChecks(waiting > 0);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
-    if (waiting === 0) return;
+    if (waiting === 0 || hold) return;
     const kick = () => {
       // The server refuses to start a second pass beside a live one, so asking again is harmless.
       if (Date.now() - lastKick < 45_000) return;
@@ -143,7 +164,7 @@ export function useIdeaChecking(ideas: (ScoredIdea & { status?: string })[]) {
     kick();
     const timer = window.setInterval(kick, 50_000);
     return () => window.clearInterval(timer);
-  }, [waiting]);
+  }, [waiting, hold]);
   return { checks: checks.data, waiting, problem };
 }
 
@@ -229,11 +250,11 @@ export function useDraftScores(draft: IdeaDraft, dirty = false): IdeaScores {
 }
 
 /** The full reading of one idea, inside the editor. It follows the title as it is typed. */
-export function ScorePanel({ draft, dirty = false }: { draft: IdeaDraft; dirty?: boolean }) {
+export function ScorePanel({ draft, dirty = false, hold = false }: { draft: IdeaDraft; dirty?: boolean; hold?: boolean }) {
   const covered = useCovered();
   const scores = useDraftScores(draft, dirty);
   // The game changes with every letter while a title is being typed; wait until it has settled before searching for it.
-  const want = scores.search && covered.data ? `${draft.format === "short" ? "short" : "long"}\n${scores.search}` : "";
+  const want = scores.search && covered.data && !hold ? `${draft.format === "short" ? "short" : "long"}\n${scores.search}` : "";
   const [settled, setSettled] = useState("");
   useEffect(() => {
     const timer = window.setTimeout(() => setSettled(want), 1500);
