@@ -19,11 +19,13 @@ import { lengthRule } from "../lib/emotions.ts";
 import { byNewest, orderSections } from "../lib/ideaOrder.ts";
 import { IdeaRefs, RefStrip, useIdeaRefs } from "./Thumbnails.tsx";
 import { addIdeaRef } from "../lib/api.ts";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { SaveStatus, useAutosave } from "../components/autosave.tsx";
+import { ideaHold, ideaReady, ideaRow } from "../lib/autosave.ts";
 import { ClaudeDraft, draftsKey, DraftsProvider, keepPendingDrafts } from "../components/drafts.tsx";
 import { NotesBox } from "../components/notes.tsx";
 import { Drawer, ErrorNote, Fold, FormatTag, Icon, Loading, Mult, Segmented, useToast } from "../components/ui.tsx";
-import { saveIdea, setIdeaTrashed } from "../lib/api.ts";
+import { getIdea, saveFields, saveIdea, setIdeaTrashed } from "../lib/api.ts";
 import { takePendingIdea } from "../lib/draft.ts";
 import { compact, day } from "../lib/format.ts";
 import { keys, useIdeas, useSavedVideos, useVideos } from "../lib/hooks.ts";
@@ -431,46 +433,108 @@ export function IdeaEditor(props: {
   const videos = useVideos();
   const saved = useSavedVideos();
   const [form, setForm] = useState<IdeaDraft>(props.draft);
-  const [dirty, setDirty] = useState(!props.draft.id && Boolean(props.draft.title));
+  // The form as it stands, for the saver, which runs between renders.
+  const formRef = useRef(form);
+  /** The idea, once this editor made it (a new idea is made as soon as it has a title). */
+  const made = useRef<Idea | null>(null);
+  const saver = useAutosave<IdeaDraft>({
+    row: ideaRow,
+    hold: ideaHold,
+    ready: ideaReady,
+    create: async (row) => {
+      const before = formRef.current;
+      const idea = await saveIdea(row as unknown as IdeaDraft);
+      made.current = idea;
+      queryClient.setQueryData<Idea[]>(keys.ideas, (list) => (list ? [...list, idea] : list));
+      // References and Claude's drafts picked before the idea existed are kept with it now. The idea is made
+      // either way: a failure here must not make it again.
+      const refs = before.pending_refs ?? [], drafts = before.pending_drafts ?? [];
+      try {
+        for (const ref of refs) await addIdeaRef(idea.id, ref);
+        if (refs.length) await queryClient.invalidateQueries({ queryKey: ["idea-refs"] });
+        if (drafts.length) {
+          await keepPendingDrafts(drafts, { idea_id: idea.id });
+          await queryClient.invalidateQueries({ queryKey: draftsKey });
+        }
+      } catch (err) {
+        toast(`The idea is saved, but ${err instanceof Error ? err.message.replace(/\.$/, "") : "a reference or draft could not be kept"}. Add it again.`, { error: true });
+      }
+      const next = {
+        ...formRef.current, id: idea.id,
+        pending_refs: (formRef.current.pending_refs ?? []).filter((r) => !refs.includes(r)),
+        pending_drafts: (formRef.current.pending_drafts ?? []).filter((d) => !drafts.includes(d)),
+      };
+      formRef.current = next;
+      setForm(next);
+      return idea.id;
+    },
+    patch: async (id, fields, base) => {
+      await saveFields("yt_ideas", id, fields, base);
+      queryClient.setQueryData<Idea[]>(keys.ideas, (list) => list?.map((i) => (i.id === id ? { ...i, ...fields } as Idea : i)));
+    },
+  }, { id: props.draft.id ?? null, form: props.draft });
+  // Changes not saved yet (the AI checks and scores wait for them).
+  const dirty = !form.id || saver.state.status === "waiting" || saver.state.status === "saving" || saver.state.status === "failed";
+  // An idea opens on what another device saved since this one last looked, before the owner types.
+  useEffect(() => {
+    if (!props.draft.id) return;
+    let live = true;
+    getIdea(props.draft.id).then((fresh) => {
+      if (!live || !fresh) return;
+      const next = { ...fresh } as IdeaDraft;
+      if (saver.reset(next)) { formRef.current = next; setForm(next); }
+    }, () => { /* offline: what this device has */ });
+    return () => { live = false; };
+    // Once, when the editor opens.
+  }, []);
   // The one next step for a video being made, and the part of the editor it is done in. Opened from
   // "Do it" on Making now, that part starts open; "Go" opens it and scrolls to it.
   const counts = usePieceCounts();
   const [signal, setSignal] = useState<{ place: Place | null; n: number }>({ place: props.start ?? null, n: props.start ? 1 : 0 });
   // The hook and its score sit in the Script fold here (the notebook gives them a page of their own).
   const sig = (p: Place) => (signal.place === p || (p === "script" && signal.place === "intro") ? signal.n : 0);
-  const [saving, setSaving] = useState(false);
-  const set = <K extends keyof IdeaDraft>(key: K, value: IdeaDraft[K]) => {
-    setForm((f) => ({ ...f, [key]: value }));
-    setDirty(true);
+  /** Changes the form; it saves itself a second later. */
+  const update = (patch: Partial<IdeaDraft>) => {
+    // A "change" that changes nothing (an empty list handed back when a part opens) is not the owner's doing.
+    const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+    const before = formRef.current as Record<string, unknown>;
+    if (Object.entries(patch).every(([k, v]) => JSON.stringify(v) === JSON.stringify(before[k]) || (empty(v) && empty(before[k])))) return;
+    const next = { ...formRef.current, ...patch };
+    formRef.current = next;
+    setForm(next);
+    saver.change(next);
+  };
+  const set = <K extends keyof IdeaDraft>(key: K, value: IdeaDraft[K]) => update({ [key]: value } as Partial<IdeaDraft>);
+  /** Shows a reading the server just stored (a score): nothing to save. */
+  const shown = (patch: Partial<IdeaDraft>) => {
+    formRef.current = { ...formRef.current, ...patch };
+    setForm(formRef.current);
   };
   const text = (key: "hook" | "concept" | "outline" | "thumbnail_concept" | "target_keyword" | "inspiration_url" | "notes") =>
     ({ value: form[key] ?? "", onChange: (e: { target: { value: string } }) => set(key, e.target.value || null) });
 
-  const close = () => {
-    if (!dirty || window.confirm("Close without saving your changes?")) props.onClose();
-  };
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      const idea = await saveIdea({ ...form, title_options: (form.title_options ?? []).map((t) => t.trim()).filter(Boolean) });
-      // References picked before the idea existed are kept now that it does.
-      for (const ref of form.pending_refs ?? []) await addIdeaRef(idea.id, ref);
-      if (form.pending_refs?.length) await queryClient.invalidateQueries({ queryKey: ["idea-refs"] });
-      // So are Claude's drafts written before it was saved.
-      if (form.pending_drafts?.length) {
-        await keepPendingDrafts(form.pending_drafts, { idea_id: idea.id });
-        await queryClient.invalidateQueries({ queryKey: draftsKey });
-      }
-      await props.onChanged();
-      toast("Idea saved.");
-      props.onSaved?.(idea);
-      props.onClose();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not save the idea.", { error: true });
+  /**
+   * Closing saves what is left. A new idea with writing and no title can't be kept; one that came filled in
+   * (from Research, a creator's hit) and was not touched is kept on Done, and asked about on the X.
+   */
+  const finish = async (kept: boolean) => {
+    if (saver.id === null) {
+      if (saver.blocked && !window.confirm("Give the idea a title to keep it. Close without keeping it?")) return;
+      if (!saver.touched && ideaReady(formRef.current) && (kept || window.confirm("Keep this idea?"))) saver.change(formRef.current);
     }
-    setSaving(false);
+    if (!(await saver.flush())) {
+      const lost = saver.id === null;
+      if (!window.confirm(lost
+        ? "This idea isn't saved: there's no connection. Close it anyway? It will be lost."
+        : "Not saved yet: there's no connection. Close anyway? Your writing stays on this device and saves when you're back online.")) return;
+    }
+    if (saver.savedAny) {
+      await props.onChanged();
+      if (made.current) props.onSaved?.(made.current);
+    }
+    props.onClose();
   };
+  const close = () => void finish(false);
 
   const bin = async () => {
     if (!form.id) return;
@@ -537,9 +601,10 @@ export function IdeaEditor(props: {
                 </button>
               ) : null}
             </div>
-            <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !title.trim()}>
-              {saving ? "Saving" : "Save idea"}
-            </button>
+            <div className="save-row">
+              <SaveStatus state={saver.state} />
+              <button type="button" className="btn btn-primary" onClick={() => void finish(true)}>Done</button>
+            </div>
           </>
         )}
       >
@@ -579,7 +644,7 @@ export function IdeaEditor(props: {
             <span>Am I making it?</span>
             <Segmented
               label="Am I making it?" value={making(form) ? "yes" : "no"}
-              onChange={(v) => { setForm((f) => ({ ...f, picked_at: v === "yes" ? f.picked_at ?? new Date().toISOString() : null, status: v === "yes" ? f.status : "idea" })); setDirty(true); }}
+              onChange={(v) => update({ picked_at: v === "yes" ? formRef.current.picked_at ?? new Date().toISOString() : null, status: v === "yes" ? formRef.current.status : "idea" })}
               options={[{ value: "no", label: "Just an idea" }, { value: "yes", label: "Making it" }]}
             />
           </div>
@@ -589,7 +654,7 @@ export function IdeaEditor(props: {
             <span>Stage</span>
             <select
               className="select input" value={form.status ?? "idea"}
-              onChange={(e) => { setForm((f) => ({ ...f, status: e.target.value as IdeaStatus, picked_at: f.picked_at ?? new Date().toISOString() })); setDirty(true); }}
+              onChange={(e) => update({ status: e.target.value as IdeaStatus, picked_at: formRef.current.picked_at ?? new Date().toISOString() })}
             >
               {STATUSES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
@@ -606,7 +671,7 @@ export function IdeaEditor(props: {
             <div className="next-bar">
               <span><span className="small muted">Next{step.fromList ? ", from your list" : ""}</span><br />{step.text}</span>
               {step.advance && to ? (
-                <button type="button" className="btn btn-small" onClick={() => { setForm((f) => ({ ...f, status: to.key, picked_at: f.picked_at ?? new Date().toISOString() })); setDirty(true); }}>Move to {to.label}</button>
+                <button type="button" className="btn btn-small" onClick={() => update({ status: to.key, picked_at: formRef.current.picked_at ?? new Date().toISOString() })}>Move to {to.label}</button>
               ) : step.place ? (
                 <button type="button" className="btn btn-primary btn-small" onClick={() => setSignal((x) => ({ place: step.place, n: x.n + 1 }))}>Go</button>
               ) : null}
@@ -618,7 +683,7 @@ export function IdeaEditor(props: {
           <ScorePanel draft={form} dirty={dirty} />
           <TemplateScore
             idea={form} dirty={dirty}
-            onChecked={(check, at) => { setForm((f) => ({ ...f, template_check: check, template_checked_at: at })); void props.onChanged(); }}
+            onChecked={(check, at) => { shown({ template_check: check, template_checked_at: at }); void props.onChanged(); }}
           />
         </Fold>
 
@@ -631,7 +696,7 @@ export function IdeaEditor(props: {
             <TemplateHint kind="intro" />
           </label>
           <ClaudeDraft part="hook" mine={form.hook} onAdd={(v) => set("hook", v)} />
-          <IntroScore form={form} onScored={(check, at) => { setForm((f) => ({ ...f, intro_check: check, intro_checked_at: at })); void props.onChanged(); }} />
+          <IntroScore form={form} onScored={(check, at) => { shown({ intro_check: check, intro_checked_at: at }); void props.onChanged(); }} />
           <div className="field">
             <span>What happens</span>
             <NotesBox label="What happens" value={form.concept ?? ""} onChange={(v) => set("concept", v || null)} placeholder="The challenge, the stakes, how it ends" />
@@ -642,7 +707,7 @@ export function IdeaEditor(props: {
             <NotesBox label="Outline or script notes" value={form.outline ?? ""} onChange={(v) => set("outline", v || null)} minHeight={140} placeholder="Beats, lines, shots to get. Use bullets, or checkboxes to tick off as you go" />
           </div>
           <ClaudeDraft part="outline" mine={form.outline} onAdd={(v) => set("outline", v)} />
-          <ScriptScore form={form} onScored={(check) => { setForm((f) => ({ ...f, script_check: check })); void props.onChanged(); }} />
+          <ScriptScore form={form} onScored={(check) => { shown({ script_check: check }); void props.onChanged(); }} />
         </Fold>
 
         <EditorNotesFold ideaId={form.id} title={form.title} open={props.start === "editor"} openSignal={sig("editor")} />
@@ -678,7 +743,7 @@ export function IdeaEditor(props: {
           </div>
           <TitleScore
             form={form} kept={[title, ...options]}
-            onScored={(check) => { setForm((f) => ({ ...f, title_check: check })); void props.onChanged(); }}
+            onScored={(check) => { shown({ title_check: check }); void props.onChanged(); }}
             onKeep={(t) => { if (options.length < 5) set("title_options", [...options.filter((o) => o.trim()), t]); }}
           />
         </Fold>
@@ -718,7 +783,7 @@ export function IdeaEditor(props: {
               <input className="input" {...text("target_keyword")} placeholder="elden ring challenge run" maxLength={80} />
               <small>
                 {form.target_keyword
-                  ? <a href={`#/research/keywords?q=${encodeURIComponent(form.target_keyword)}`} onClick={(e) => { if (dirty && !window.confirm("Leave without saving your changes?")) e.preventDefault(); }}>Check this phrase in Research</a>
+                  ? <a href={`#/research/keywords?q=${encodeURIComponent(form.target_keyword)}`} >Check this phrase in Research</a>
                   : "Use the words someone would actually type."}
               </small>
             </label>
@@ -730,7 +795,7 @@ export function IdeaEditor(props: {
                 <option value="">Not linked</option>
                 {(videos.data ?? []).slice(0, 60).map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
               </select>
-              {form.video_id ? <small><a href={`#/channel?v=${form.video_id}`} onClick={(e) => { e.preventDefault(); if (!dirty || window.confirm("Leave without saving your changes?")) navigate(`/channel?v=${form.video_id}`); }}>See how it did</a></small> : null}
+              {form.video_id ? <small><a href={`#/channel?v=${form.video_id}`} onClick={(e) => { e.preventDefault(); navigate(`/channel?v=${form.video_id}`); }}>See how it did</a></small> : null}
             </label>
           ) : null}
         </Fold>

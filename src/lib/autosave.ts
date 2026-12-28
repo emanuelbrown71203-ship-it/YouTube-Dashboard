@@ -118,7 +118,7 @@ export class Autosaver<F> {
     const spec = this.spec();
     const row = spec.row(this.form);
     const fields = without(row, Object.keys(spec.hold?.(row, this.form) ?? {}));
-    if (this.rowId === null) return Boolean(spec.create) && (spec.ready?.(this.form) ?? true);
+    if (this.rowId === null) return this.changed && Boolean(spec.create) && (spec.ready?.(this.form) ?? true);
     return Object.keys(fields).some((k) => !same(fields[k], this.confirmed[k]));
   }
 
@@ -136,7 +136,8 @@ export class Autosaver<F> {
     const fields = without(row, Object.keys(held));
     try {
       if (this.rowId === null) {
-        if (!spec.create || !(spec.ready?.(this.form) ?? true)) {
+        // A new row is made only from something the owner did: a form that came filled in and was left alone is not kept.
+        if (!this.changed || !spec.create || !(spec.ready?.(this.form) ?? true)) {
           this.set({ status: "idle", held: heldMessage });
           return true;
         }
@@ -265,3 +266,10 @@ export function ideaRow(form: import("./types.ts").IdeaDraft): Row {
   if (Array.isArray(form.title_options)) row.title_options = form.title_options.map((t) => t.trim()).filter(Boolean);
   return row;
 }
+
+/** A new idea becomes a row once it has a title. */
+export const ideaReady = (form: { title?: string | null }): boolean => Boolean(form.title?.trim());
+
+/** An idea's title is never saved empty: the old one stays until a new one is typed. */
+export const ideaHold = (row: Row): Record<string, string> =>
+  (row.title ? {} : { title: "Your title can't be empty, so the old one is kept." });

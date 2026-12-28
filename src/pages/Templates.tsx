@@ -274,7 +274,7 @@ export function TemplateScore(props: { idea: IdeaDraft; dirty: boolean; onChecke
           {busy ? "Checking" : check ? "Check again" : `Check against my ${active.length === 1 ? "template" : `${active.length} templates`}`}
         </button>
         <span className="small muted">
-          {!props.idea.id || props.dirty ? "Save the idea first, then check it." : check && props.idea.template_checked_at ? `Checked ${ago(props.idea.template_checked_at)}. The AI reads only the text of the idea.` : "The AI reads the idea's title, hook and thumbnail idea. It uses your Claude key."}
+          {!props.idea.id ? "Give the idea a title first, then check it." : props.dirty ? "Saving your changes first…" : check && props.idea.template_checked_at ? `Checked ${ago(props.idea.template_checked_at)}. The AI reads only the text of the idea.` : "The AI reads the idea's title, hook and thumbnail idea. It uses your Claude key."}
         </span>
       </div>
     </div>

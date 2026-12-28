@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Autosaver, type AutosaveSpec, type KeyStore, type Row, dropLocal, ideaRow, keepLocal, resumeLocal } from "../src/lib/autosave.ts";
+import { Autosaver, type AutosaveSpec, type KeyStore, type Row, dropLocal, ideaHold, ideaReady, ideaRow, keepLocal, resumeLocal } from "../src/lib/autosave.ts";
 import type { IdeaDraft } from "../src/lib/types.ts";
 
 type Form = { title: string; hook: string | null };
@@ -129,6 +129,16 @@ describe("Autosave", () => {
     expect(r.calls.slice(1)).toEqual([{ kind: "patch", id: "new-id", fields: { title: "My idea" }, base: { title: "M" } }]);
   });
 
+  it("never makes a row the owner did not touch, even when flushed (a filled-in idea closed as it came)", async () => {
+    const r = recorder({ ready: (f) => f.title.trim() !== "" });
+    const s = new Autosaver(() => r.spec, start({ title: "Filled in" }, null));
+    expect(await s.flush()).toBe(true);
+    expect(r.calls).toHaveLength(0);
+    s.change({ title: "Filled in", hook: null });
+    await s.flush();
+    expect(r.calls.map((c) => c.kind)).toEqual(["create"]);
+  });
+
   it("says when a new form has writing but cannot be made yet", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "" });
     const s = new Autosaver(() => r.spec, start({ title: "" }, null));
@@ -213,6 +223,17 @@ describe("Autosave: what each editor saves", () => {
       in_suggested: false, suggestion: null, created_at: "2026-12-01", updated_at: "2026-12-02",
     } as unknown as IdeaDraft;
     expect(ideaRow(form)).toEqual({ title: "A", title_options: ["B"], hook: null });
+  });
+});
+
+describe("Autosave: the idea editor", () => {
+  it("a new idea is made only once it has a title", () => {
+    expect(ideaReady({ title: "  " })).toBe(false);
+    expect(ideaReady({ title: "Elden Ring using only summons" })).toBe(true);
+  });
+  it("an emptied title is held, the rest still saves", () => {
+    expect(ideaHold({ title: "", hook: "a" })).toEqual({ title: "Your title can't be empty, so the old one is kept." });
+    expect(ideaHold({ title: "A", hook: "a" })).toEqual({});
   });
 });
 

@@ -539,6 +539,13 @@ export async function resumeUnsaved(): Promise<number> {
   });
 }
 
+/** One idea as saved now (null when it is not there). */
+export async function getIdea(id: string): Promise<Idea | null> {
+  const { data, error } = await supabase.from("yt_ideas").select(IDEA_COLUMNS).eq("id", id).maybeSingle();
+  fail(error);
+  return (data as unknown as Idea | null) ?? null;
+}
+
 export async function setIdeaTrashed(id: string, trashed: boolean): Promise<void> {
   const { error } = await supabase.from("yt_ideas")
     .update({ trashed_at: trashed ? new Date().toISOString() : null }).eq("id", id);

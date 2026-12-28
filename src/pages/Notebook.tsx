@@ -78,7 +78,14 @@ export function Notebook() {
   // The page is kept by what is on it, so the notebook opens where the owner left it even after ideas move.
   const [pageKeyNow, setPageKey] = useState<string | null>(remembered);
   const [contents, setContents] = useState(false);
-  const [editing, setEditing] = useState<IdeaDraft | null>(null);
+  const [editing, setEditingDraft] = useState<IdeaDraft | null>(null);
+  // Every open gets a fresh editor (as on the board): "Make a Short from this" opens the new one, and the
+  // one it came from closes and saves.
+  const [editorKey, setEditorKey] = useState(0);
+  const setEditing = (draft: IdeaDraft | null) => {
+    setEditorKey((k) => k + 1);
+    setEditingDraft(draft);
+  };
   /** Just above the tabs: turning the page from further down comes back to here, never past it. */
   const sheetTop = useRef<HTMLDivElement>(null);
   const found = findPage(book.pages, pageKeyNow);
@@ -232,7 +239,7 @@ export function Notebook() {
   const newIdea = () => setEditing({ ...blankIdea("long"), topic: gameHere });
   const editor = editing ? (
     <IdeaEditor
-      draft={editing} games={games} onOpen={setEditing}
+      key={editorKey} draft={editing} games={games} onOpen={setEditing}
       onClose={() => setEditing(null)}
       onChanged={async () => { await queryClient.invalidateQueries({ queryKey: keys.ideas }); }}
       onSaved={(idea) => { if (!editing.id) { setPageKey(pageKey(idea.id, "plan")); keep(pageKey(idea.id, "plan")); } }}
