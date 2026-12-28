@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ErrorNote, Fold, Loading, Mult, Segmented, Thumb, useToast } from "../components/ui.tsx";
 import { refreshChannel, setCreatorGame, stopWatchingChannel } from "../lib/api.ts";
-import { type CreatorFormat, hasFormat, latestUploads, hitGame, mainFormat, subscriberGain } from "../lib/creators.ts";
+import { type CreatorFormat, hasFormat, latestUploads, creatorGameChoices, creatorPageIds, hitGame, mainFormat, noHitsLine, snapGame, subscriberGain } from "../lib/creators.ts";
 import { setPendingIdea } from "../lib/draft.ts";
 import { ago, compact, multiple, whole } from "../lib/format.ts";
 import { keys, useChannel, useChannelDaily, useConnection, useCreatorVideos, useIdeas, useMyFormats, useVideos, useWatched } from "../lib/hooks.ts";
@@ -14,8 +14,8 @@ import { navigate } from "../lib/router.ts";
 import { libraryComplete } from "../lib/stats.ts";
 import { currentGames } from "../lib/thumbs.ts";
 import type { CreatorVideo, IdeaDraft, ResearchChannel } from "../lib/types.ts";
-import { CREATOR_LATEST, creatorHits, minOutlierViews, type ScoredUpload } from "../../supabase/functions/yt-api/scoring.ts";
-import { CreatorPic, creatorGameChoices, youtubeLink } from "./Creators.tsx";
+import { CREATOR_LATEST, creatorHits, type ScoredUpload } from "../../supabase/functions/yt-api/scoring.ts";
+import { CreatorPic, youtubeLink } from "./Creators.tsx";
 import { refFrom, WideThumb } from "./Thumbnails.tsx";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -23,9 +23,10 @@ const ANOTHER = "__another";
 
 export function Creator({ id }: { id: string }) {
   const watched = useWatched();
-  const labels = useCreatorVideos();
   const [now] = useState(() => new Date());
   const c = (watched.data ?? []).find((x) => x.id === id) ?? null;
+  const ids = useMemo(() => (c ? creatorPageIds(c, now) : []), [c, now]);
+  const labels = useCreatorVideos(ids);
 
   if (watched.isLoading) return <Loading />;
   if (watched.error) return <ErrorNote error={watched.error} retry={() => void watched.refetch()} />;
@@ -44,6 +45,14 @@ export function Creator({ id }: { id: string }) {
 }
 
 function CreatorPage({ c, labels, now }: { c: ResearchChannel; labels: CreatorVideo[]; now: Date }) {
+  const watched = useWatched();
+  const videos = useVideos();
+  const ideas = useIdeas();
+  // The owner's games first, so a game typed in another case is filed under their spelling.
+  const games = useMemo(
+    () => creatorGameChoices(currentGames(videos.data ?? [], ideas.data ?? [], todayIso()), watched.data ?? []),
+    [videos.data, ideas.data, watched.data],
+  );
   const both = hasFormat(c, "long") && hasFormat(c, "short");
   const [picked, setPicked] = useState<CreatorFormat | null>(null);
   const format: CreatorFormat = picked ?? mainFormat(c);
@@ -58,7 +67,7 @@ function CreatorPage({ c, labels, now }: { c: ResearchChannel; labels: CreatorVi
         <CreatorPic c={c} size={56} />
         <div className="grow">
           <h1 className="clip" style={{ margin: 0 }}>{name}</h1>
-          <div className="small muted clip">{c.handle ? `${c.handle} · ` : ""}{c.creator_game ? `Plays ${c.creator_game}` : "Variety creator"}</div>
+          <div className="small muted clip">{c.handle ? `${c.handle} · ` : ""}{c.creator_game ? `Plays ${snapGame(c.creator_game, games)}` : "Variety creator"}</div>
         </div>
         <a className="btn btn-small" href={`https://www.youtube.com/channel/${c.id}`} target="_blank" rel="noreferrer">Open on YouTube</a>
       </div>
@@ -70,9 +79,9 @@ function CreatorPage({ c, labels, now }: { c: ResearchChannel; labels: CreatorVi
           <Segmented label="Which videos" value={format} onChange={setPicked} options={[{ value: "long", label: "Long-form" }, { value: "short", label: "Shorts" }]} />
         </div>
       ) : null}
-      <Hits c={c} format={format} labels={byId} name={name} now={now} />
+      <Hits c={c} format={format} labels={byId} name={name} now={now} games={games} />
       <Latest c={c} format={format} labels={byId} />
-      <Manage c={c} />
+      <Manage c={c} games={games} />
     </>
   );
 }
@@ -131,7 +140,7 @@ function SubsLine({ points }: { points: number[] }) {
   );
 }
 
-function Hits({ c, format, labels, name, now }: { c: ResearchChannel; format: CreatorFormat; labels: Map<string, CreatorVideo>; name: string; now: Date }) {
+function Hits({ c, format, labels, name, now, games }: { c: ResearchChannel; format: CreatorFormat; labels: Map<string, CreatorVideo>; name: string; now: Date; games: string[] }) {
   const [all, setAll] = useState(false);
   const hits = creatorHits(format === "long" ? c.recent_long : c.recent_short, format === "long" ? c.typical_long : c.typical_short, format, now);
   const shown = all ? hits : hits.slice(0, 3);
@@ -139,7 +148,7 @@ function Hits({ c, format, labels, name, now }: { c: ResearchChannel; format: Cr
     const label = labels.get(h.id);
     setPendingIdea({
       title: "", format, status: "idea", priority: 2, title_options: [], discovery: "recommended",
-      topic: hitGame(label, c), inspiration_url: youtubeLink(h.id, format), inspiration_video_id: h.id, source: "research",
+      topic: hitGame(label, c, games), inspiration_url: youtubeLink(h.id, format), inspiration_video_id: h.id, source: "research",
       pending_refs: [refFrom({ ...h, channel: name, subscribers: c.subscribers_hidden ? null : c.subscribers })],
     } as IdeaDraft);
     navigate("/ideas");
@@ -148,7 +157,7 @@ function Hits({ c, format, labels, name, now }: { c: ResearchChannel; format: Cr
     <section className="section">
       <div className="section-head"><h2>Their hits</h2><span className="small muted">At least twice their usual, last 6 months</span></div>
       {hits.length === 0 ? (
-        <p className="soft">No hits in the last 6 months over {compact(minOutlierViews(format))} views.</p>
+        <p className="soft">{noHitsLine(format === "long" ? c.typical_long : c.typical_short, format)}</p>
       ) : (
         <div className="stack">
           {shown.map((h) => {
@@ -207,25 +216,21 @@ function Latest({ c, format, labels }: { c: ResearchChannel; format: CreatorForm
   );
 }
 
-function Manage({ c }: { c: ResearchChannel }) {
+function Manage({ c, games }: { c: ResearchChannel; games: string[] }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const connection = useConnection();
-  const watched = useWatched();
-  const videos = useVideos();
-  const ideas = useIdeas();
   const connected = connection.data?.youtube_connected === true;
-  const games = useMemo(
-    () => creatorGameChoices(currentGames(videos.data ?? [], ideas.data ?? [], todayIso()), watched.data ?? []),
-    [videos.data, ideas.data, watched.data],
-  );
   const current = c.creator_game?.trim() ?? "";
-  const [pick, setPick] = useState(current === "" ? "" : games.find((g) => g.toLowerCase() === current.toLowerCase()) ?? current);
+  // Worked out on every draw, not once: the games may arrive after the page opens.
+  const currentChoice = snapGame(current, games) ?? "";
+  const [pick, setPick] = useState<string | null>(null);
   const [other, setOther] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const choices = current && !games.some((g) => g.toLowerCase() === current.toLowerCase()) ? [current, ...games] : games;
-  const chosen = (pick === ANOTHER ? other : pick).replace(/\s+/g, " ").trim();
+  const choices = currentChoice && !games.includes(currentChoice) ? [currentChoice, ...games] : games;
+  const shown = pick ?? currentChoice;
+  const chosen = (pick === ANOTHER ? snapGame(other, games) : snapGame(shown, games)) ?? "";
 
   const run = async (name: string, work: () => Promise<unknown>, done: string, after?: () => void) => {
     setBusy(name);
@@ -247,13 +252,13 @@ function Manage({ c }: { c: ResearchChannel }) {
         <div className="stack">
           <label className="field">
             <span>Group</span>
-            <select className="select input" value={pick} onChange={(e) => setPick(e.target.value)}>
+            <select className="select input" value={shown} onChange={(e) => setPick(e.target.value)}>
               <option value="">Variety creator</option>
               {choices.map((g) => <option key={g} value={g}>Plays {g}</option>)}
               <option value={ANOTHER}>Plays another game…</option>
             </select>
           </label>
-          {pick === ANOTHER ? (
+          {shown === ANOTHER ? (
             <label className="field">
               <span>Game name</span>
               <input className="input" value={other} onChange={(e) => setOther(e.target.value)} placeholder="Like Cuphead" maxLength={100} />
@@ -262,7 +267,7 @@ function Manage({ c }: { c: ResearchChannel }) {
           <div className="row-wrap">
             <button
               type="button" className="btn btn-small btn-primary"
-              disabled={busy !== null || chosen.toLowerCase() === current.toLowerCase() || (pick === ANOTHER && !chosen)}
+              disabled={busy !== null || chosen === current || (shown === ANOTHER && !chosen)}
               onClick={() => void run("group", () => setCreatorGame(c.id, chosen || null), chosen ? `Moved to ${chosen}.` : "Moved to Variety.")}
             >
               {busy === "group" ? "Saving" : "Save group"}

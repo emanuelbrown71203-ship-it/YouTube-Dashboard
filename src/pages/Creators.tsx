@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 import { Drawer, ErrorNote, Fold, Loading, Mult, Segmented, useToast } from "../components/ui.tsx";
 import { lookupChannel, watchChannel } from "../lib/api.ts";
-import { type CreatorFormat, gameFolds, mainFormat, monthVsUsual, type WorkingItem, workingNow } from "../lib/creators.ts";
+import { type CreatorFormat, creatorGameChoices, gameFolds, mainFormat, monthVsUsual, snapGame, type WorkingItem, workingNow } from "../lib/creators.ts";
 import { ago, compact, multiple, whole } from "../lib/format.ts";
 import { keys, useConnection, useCreatorVideos, useIdeas, useVideos, useWatched } from "../lib/hooks.ts";
 import { CREATORS_TABS } from "../lib/sections.ts";
@@ -20,16 +20,6 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 export const youtubeLink = (id: string, format: CreatorFormat) => `https://www.youtube.com/${format === "short" ? "shorts/" : "watch?v="}${id}`;
 const formatName = (f: CreatorFormat) => (f === "long" ? "Long-form" : "Shorts");
 
-/** The owner's games, then the games their creators are followed for, once each. */
-export function creatorGameChoices(myGames: string[], channels: ResearchChannel[]): string[] {
-  const out = [...myGames];
-  for (const c of channels) {
-    const g = c.creator_game?.trim();
-    if (g && !out.some((o) => o.toLowerCase() === g.toLowerCase())) out.push(g);
-  }
-  return out;
-}
-
 export function CreatorPic({ c, size = 44 }: { c: Pick<ResearchChannel, "thumbnail_url" | "title">; size?: number }) {
   return c.thumbnail_url
     ? <img className="creator-pic" src={c.thumbnail_url} alt="" loading="lazy" style={{ width: size, height: size }} />
@@ -38,7 +28,6 @@ export function CreatorPic({ c, size = 44 }: { c: Pick<ResearchChannel, "thumbna
 
 export function Creators({ tab }: { tab: string }) {
   const watched = useWatched();
-  const labels = useCreatorVideos();
   const connection = useConnection();
   const videos = useVideos();
   const ideas = useIdeas();
@@ -47,6 +36,8 @@ export function Creators({ tab }: { tab: string }) {
   const connected = connection.data?.youtube_connected === true;
   const channels = useMemo(() => watched.data ?? [], [watched.data]);
   const myGames = useMemo(() => currentGames(videos.data ?? [], ideas.data ?? [], todayIso()), [videos.data, ideas.data]);
+  const working = useMemo(() => ({ long: workingNow(channels, "long", now), short: workingNow(channels, "short", now) }), [channels, now]);
+  const labels = useCreatorVideos([...working.long, ...working.short].map((w) => w.id));
   const byId = useMemo(() => new Map((labels.data ?? []).map((l) => [l.id, l])), [labels.data]);
   const variety = channels.filter((c) => !c.creator_game?.trim());
   const folds = useMemo(() => gameFolds(channels, myGames), [channels, myGames]);
@@ -68,7 +59,7 @@ export function Creators({ tab }: { tab: string }) {
 
       {watched.isLoading ? <Loading /> : watched.error ? <ErrorNote error={watched.error} retry={() => void watched.refetch()} /> : (
         <>
-          <WorkingNow channels={channels} labels={byId} now={now} />
+          <WorkingNow long={working.long} short={working.short} labels={byId} />
           <Tabs label="Creators" base="/creators" current={onGames ? "games" : ""} tabs={CREATORS_TABS} />
           {onGames ? (
             folds.length === 0 ? (
@@ -109,9 +100,7 @@ export function Creators({ tab }: { tab: string }) {
   );
 }
 
-function WorkingNow({ channels, labels, now }: { channels: ResearchChannel[]; labels: Map<string, CreatorVideo>; now: Date }) {
-  const long = useMemo(() => workingNow(channels, "long", now), [channels, now]);
-  const short = useMemo(() => workingNow(channels, "short", now), [channels, now]);
+function WorkingNow({ long, short, labels }: { long: WorkingItem[]; short: WorkingItem[]; labels: Map<string, CreatorVideo> }) {
   const [picked, setPicked] = useState<CreatorFormat | null>(null);
   if (long.length === 0 && short.length === 0) return null;
   const format: CreatorFormat = picked ?? (long.length ? "long" : "short");
@@ -187,7 +176,7 @@ function AddCreator(props: {
   const [found, setFound] = useState<Found[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const game = kind === "variety" ? null : (pick === ANOTHER ? other : pick).replace(/\s+/g, " ").trim() || null;
+  const game = kind === "variety" ? null : snapGame(pick === ANOTHER ? other : pick, props.games);
   const ready = kind === "variety" || game !== null;
   const isLink = /@|youtube\.com|UC[\w-]{22}/.test(input);
   const following = (id: string) => props.channels.some((c) => c.id === id);

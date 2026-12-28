@@ -1182,7 +1182,7 @@ describe("Copy names only places that exist", () => {
   it("never sends the owner to Home, the Ideas board or a Suggested tab", async () => {
     const { readFileSync, readdirSync } = await import("node:fs");
     const files = readdirSync("src/pages").filter((f) => f.endsWith(".tsx")).map((f) => `src/pages/${f}`);
-    const stale = [/Home shows/, /<h1>Home<\/h1>/, /on the Ideas board/, /See them in Suggested/, /#\/research\/channels/, /channels you watch/i];
+    const stale = [/Home shows/, /<h1>Home<\/h1>/, /on the Ideas board/, /See them in Suggested/, /#\/research\/channels/, /channels you watch/i, /Watch channel/, /Now watching/, /Watching this channel/];
     const found = files.flatMap((f) => stale.filter((re) => re.test(readFileSync(f, "utf8"))).map((re) => `${f} ${re}`));
     expect(found).toEqual([]);
   });
@@ -1256,5 +1256,66 @@ describe("Make my version", () => {
     expect(hitGame(undefined, { creator_game: " Elden Ring " })).toBe("Elden Ring");
     expect(hitGame({ game: null }, { creator_game: null })).toBeNull();
     expect(hitGame(undefined, { creator_game: "" })).toBeNull();
+  });
+});
+
+describe("Creators: one spelling per game", () => {
+  it("snaps a typed game to the spelling already in use, else tidies it", async () => {
+    const { snapGame } = await import("../src/lib/creators.ts");
+    const mine = ["Elden Ring", "Baldur's Gate 3"];
+    expect(snapGame("elden ring", mine)).toBe("Elden Ring");
+    expect(snapGame("  ELDEN   ring ", mine)).toBe("Elden Ring");
+    expect(snapGame(" Cup  head ", mine)).toBe("Cup head");
+    expect(snapGame("   ", mine)).toBeNull();
+    expect(snapGame(null, mine)).toBeNull();
+  });
+  it("lists the owner's games first and each creator's game once, whatever its case", async () => {
+    const { creatorGameChoices } = await import("../src/lib/creators.ts");
+    const c = (creator_game: string | null) => ({ creator_game }) as never;
+    expect(creatorGameChoices(["Elden Ring"], [c("elden  ring"), c("Cuphead"), c("cuphead"), c(null)])).toEqual(["Elden Ring", "Cuphead"]);
+  });
+  it("files Make my version under the owner's spelling of the game", async () => {
+    const { hitGame } = await import("../src/lib/creators.ts");
+    expect(hitGame(undefined, { creator_game: "elden ring" }, ["Elden Ring"])).toBe("Elden Ring");
+    expect(hitGame({ game: "VALHEIM" }, { creator_game: null }, ["Valheim"])).toBe("Valheim");
+  });
+});
+
+describe("Creators: what each page asks the AI's notes for", () => {
+  const NOW = new Date("2026-12-28T12:00:00Z");
+  const ago = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString();
+  const up = (id: string, views: number, days: number) => ({ id, title: id, views, likes: null, comments: null, published_at: ago(days), duration_s: 900 });
+  it("asks only for the videos a creator's page shows, in both formats", async () => {
+    const { creatorPageIds } = await import("../src/lib/creators.ts");
+    const longs = Array.from({ length: 14 }, (_, i) => up(`L${i}`, i === 12 ? 90_000 : 5_000, 5 + i * 10));
+    const shorts = [up("S0", 20_000, 3)];
+    const ids = creatorPageIds({ recent_long: longs, typical_long: 5_000, recent_short: shorts, typical_short: null } as never, NOW);
+    expect(ids).toContain("L0");
+    expect(ids).toContain("L9");
+    expect(ids).toContain("L12");
+    expect(ids).not.toContain("L10");
+    expect(ids).toContain("S0");
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("Creators: their hits line", () => {
+  it("says the usual is not known yet instead of 'no hits'", async () => {
+    const { noHitsLine } = await import("../src/lib/creators.ts");
+    expect(noHitsLine(null, "long")).toMatch(/not known yet/);
+    expect(noHitsLine(8_000, "long")).toBe("No hits in the last 6 months over 10K views.");
+    expect(noHitsLine(8_000, "short")).toBe("No hits in the last 6 months over 100K views.");
+  });
+});
+
+describe("Following a creator from Outliers", () => {
+  it("files them under the game the search names, else as a variety creator", async () => {
+    const { searchedGame } = await import("../src/lib/creators.ts");
+    const mine = ["Elden Ring", "Elden Ring Nightreign", "Cuphead"];
+    expect(searchedGame("elden ring", mine)).toBe("Elden Ring");
+    expect(searchedGame("Elden Ring only summons", mine)).toBe("Elden Ring");
+    expect(searchedGame("elden ring nightreign solo", mine)).toBe("Elden Ring Nightreign");
+    expect(searchedGame("cupheadish", mine)).toBeNull();
+    expect(searchedGame("100 days challenge", mine)).toBeNull();
   });
 });

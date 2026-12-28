@@ -7,7 +7,7 @@ import type { ResearchRun } from "./types.ts";
 export const keys = {
   channel: ["channel"], daily: ["daily"], formats: ["formats"], videos: ["videos"], myFormats: ["my-formats"],
   reports: ["reports"], runs: ["sync-runs"], connection: ["connection"], ideas: ["ideas"], quota: ["quota"],
-  watched: ["watched"], creatorVideos: ["creator-videos"], channelDaily: (id: string) => ["channel-daily", id] as const, saved: ["saved-videos"], keywords: ["keywords"], owners: ["owners"],
+  watched: ["watched"], creatorVideos: (ids: string[]) => ["creator-videos", [...ids].sort().join(",")] as const, channelDaily: (id: string) => ["channel-daily", id] as const, saved: ["saved-videos"], keywords: ["keywords"], owners: ["owners"],
   research: (kind: string) => ["research-runs", kind],
 } as const;
 
@@ -23,7 +23,8 @@ export const useConnection = () => useQuery({ queryKey: keys.connection, queryFn
 export const useIdeas = () => useQuery({ queryKey: keys.ideas, queryFn: api.getIdeas });
 export const useQuota = () => useQuery({ queryKey: keys.quota, queryFn: api.getQuotaUsed });
 export const useWatched = () => useQuery({ queryKey: keys.watched, queryFn: api.getWatchedChannels });
-export const useCreatorVideos = () => useQuery({ queryKey: keys.creatorVideos, queryFn: api.getCreatorVideos });
+export const useCreatorVideos = (ids: string[]) =>
+  useQuery({ queryKey: keys.creatorVideos(ids), queryFn: () => api.getCreatorVideos(ids), enabled: ids.length > 0 });
 export const useChannelDaily = (id: string | null) =>
   useQuery({ queryKey: keys.channelDaily(id ?? ""), queryFn: () => api.getChannelDaily(id!), enabled: Boolean(id) });
 export const useSavedVideos = () => useQuery({ queryKey: keys.saved, queryFn: api.getSavedVideos });

@@ -5,7 +5,9 @@ import { ErrorNote, Icon, Mult, Segmented, Thumb, useToast } from "../components
 import { findOutliers, saveResearchVideo, watchChannel } from "../lib/api.ts";
 import { setPendingIdea } from "../lib/draft.ts";
 import { ago, compact, count, duration, multiple, whole } from "../lib/format.ts";
-import { keys, useChannel, useMyFormats, useResearchRuns, useSavedVideos, useVideos, useWatched } from "../lib/hooks.ts";
+import { keys, useChannel, useIdeas, useMyFormats, useResearchRuns, useSavedVideos, useVideos, useWatched } from "../lib/hooks.ts";
+import { currentGames } from "../lib/thumbs.ts";
+import { searchedGame } from "../lib/creators.ts";
 import { navigate } from "../lib/router.ts";
 import { libraryComplete, median, myTopics, titleStats } from "../lib/stats.ts";
 import type { OutlierResponse, OutlierResult, OutlierSearch, SavedVideo } from "../lib/types.ts";
@@ -20,6 +22,7 @@ export function ResearchOutliers({ connected, initial = "", initialFormat = "lon
   const queryClient = useQueryClient();
   const toast = useToast();
   const videos = useVideos();
+  const ideas = useIdeas();
   const channel = useChannel();
   const myFormats = useMyFormats();
   const runs = useResearchRuns<OutlierResult[]>("outliers");
@@ -97,14 +100,16 @@ export function ResearchOutliers({ connected, initial = "", initialFormat = "lon
     navigate("/ideas");
   };
 
-  const watch = async (item: OutlierResult) => {
+  // Following from a search files them under the game it names, so they land where the owner looks.
+  const follow = async (item: OutlierResult) => {
+    const game = searchedGame(result?.search.query ?? "", currentGames(videos.data ?? [], ideas.data ?? [], new Date().toISOString().slice(0, 10)));
     try {
-      const res = await watchChannel(item.channel_id);
+      const res = await watchChannel(item.channel_id, game);
       queryClient.setQueryData(keys.quota, res.quota.used_today);
       void queryClient.invalidateQueries({ queryKey: keys.watched });
-      toast(`Now watching ${item.channel_title}.`);
+      toast(`Now following ${item.channel_title} in Creators, ${game ? `under ${game}` : "as a variety creator"}. You can move them on their page.`);
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not watch that channel.", { error: true });
+      toast(err instanceof Error ? err.message : "Could not follow that creator. Try again.", { error: true });
     }
   };
 
@@ -251,8 +256,8 @@ export function ResearchOutliers({ connected, initial = "", initialFormat = "lon
                         {item.channel_id === channel.data?.id
                           ? <span className="tag">Your video</span>
                           : watchedIds.has(item.channel_id)
-                            ? <span className="small muted">Watching this channel</span>
-                            : <button type="button" className="btn btn-quiet btn-small" onClick={() => void watch(item)}>Watch channel</button>}
+                            ? <a className="small" href={`#/creators/${item.channel_id}`}>Following</a>
+                            : <button type="button" className="btn btn-quiet btn-small" onClick={() => void follow(item)}>Follow</button>}
                       </div>
                       {(() => {
                         const e = explained[item.video_id];

@@ -2,7 +2,8 @@
 // games. What each list line says, what is working right now, and how the games are filed.
 // Shorts and long-form are never ranked or averaged together: everything here works on one format.
 
-import { ageDays, creatorHits, median, type ScoredUpload } from "../../supabase/functions/yt-api/scoring.ts";
+import { ageDays, creatorHits, creatorShownIds, median, minOutlierViews, type ScoredUpload } from "../../supabase/functions/yt-api/scoring.ts";
+import { compact } from "./format.ts";
 import type { ResearchChannel } from "./types.ts";
 
 export type CreatorFormat = "long" | "short";
@@ -88,7 +89,46 @@ export function subscriberGain(rows: { date: string; subscribers: number | null 
   return base ? (last.subscribers as number) - (base.subscribers as number) : null;
 }
 
-/** The game "Make my version" files the owner's idea under: the AI's reading of the hit, else the creator's game. */
-export function hitGame(label: { game: string | null } | undefined, c: { creator_game: string | null }): string | null {
-  return label?.game?.trim() || c.creator_game?.trim() || null;
+/** A typed game, spelled the way it is already spelled in `known` (the owner's games first), else tidied. */
+export function snapGame(typed: string | null | undefined, known: string[]): string | null {
+  const tidy = (typed ?? "").trim().replace(/\s+/g, " ").slice(0, 100);
+  if (!tidy) return null;
+  return known.find((k) => gameKey(k) === gameKey(tidy)) ?? tidy;
+}
+
+/** The owner's games, then the games their creators are followed for, once each whatever the case. */
+export function creatorGameChoices(myGames: string[], channels: Pick<ResearchChannel, "creator_game">[]): string[] {
+  const out = [...myGames];
+  for (const c of channels) {
+    const g = snapGame(c.creator_game, out);
+    if (g && !out.includes(g)) out.push(g);
+  }
+  return out;
+}
+
+/** The game "Make my version" files the owner's idea under: the AI's reading of the hit, else the creator's
+ *  game, in the owner's spelling so the board and the idea's score find it. */
+export function hitGame(label: { game: string | null } | undefined, c: { creator_game: string | null }, known: string[] = []): string | null {
+  return snapGame(label?.game?.trim() || c.creator_game, known);
+}
+
+/** The videos a creator's page shows (their newest per format and every hit), for the AI's notes on them. */
+export function creatorPageIds(c: ResearchChannel, now: Date): string[] {
+  const ids = (["long", "short"] as const).flatMap((f) => creatorShownIds(recentOf(c, f), typicalOf(c, f), f, now));
+  return [...new Set(ids)];
+}
+
+/** What their hits say when there are none: a usual not known yet is not the same as no hits. */
+export function noHitsLine(typical: number | null | undefined, f: CreatorFormat): string {
+  return typical
+    ? `No hits in the last 6 months over ${compact(minOutlierViews(f))} views.`
+    : "Their usual is not known yet (it needs 5 uploads), so hits can't be picked out.";
+}
+
+/** The owner's game an Outliers search names, as whole words (the longest name wins), or null. A creator
+ *  followed from that search goes under that game; anything else goes under Variety. */
+export function searchedGame(query: string, myGames: string[]): string | null {
+  const q = ` ${gameKey(query).replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ")} `;
+  const hits = myGames.filter((g) => q.includes(` ${gameKey(g)} `));
+  return hits.sort((a, b) => b.length - a.length)[0] ?? null;
 }

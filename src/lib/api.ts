@@ -677,9 +677,11 @@ export async function setCreatorGame(id: string, game: string | null): Promise<v
   fail(error);
 }
 
-/** The AI's reading of the creators' shown videos: which game, and the idea in a few words. */
-export async function getCreatorVideos(): Promise<CreatorVideo[]> {
-  const { data, error } = await supabase.from("yt_creator_videos").select("id, channel_id, game, idea");
+/** The AI's reading of the videos on screen (which game, and the idea in a few words). Only those ids:
+ *  the table only grows, and a read returns at most 1,000 rows. */
+export async function getCreatorVideos(ids: string[]): Promise<CreatorVideo[]> {
+  if (ids.length === 0) return [];
+  const { data, error } = await supabase.from("yt_creator_videos").select("id, channel_id, game, idea").in("id", ids);
   fail(error);
   return (data ?? []) as CreatorVideo[];
 }
