@@ -79,6 +79,12 @@ export function withNotePart(text: string, part: number | null, body: string): s
   return blocks.join("\n\n");
 }
 
+/** The whole line after one of its parts is rewritten, or null when that would leave the line empty (it is binned instead). */
+export function noteSave(text: string, part: number | null, body: string): string | null {
+  const next = withNotePart(text, part, body);
+  return next.trim() ? next : null;
+}
+
 /**
  * Every page of the notebook, in order, and where each chapter and each video starts. A video fills one
  * page per part of making it (its plan first); a note fills a page per part it was written in.

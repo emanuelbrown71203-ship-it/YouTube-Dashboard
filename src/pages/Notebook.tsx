@@ -10,17 +10,19 @@
 // their own writing, where each line of text has its own rule.
 
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, type ReactNode, type TouchEvent, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type TouchEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SaveStatus, useAutosave } from "../components/autosave.tsx";
 import { ClaudeDraft, DraftsProvider } from "../components/drafts.tsx";
 import { NotesBox, RichNote } from "../components/notes.tsx";
 import { Drawer, FormatTag, Icon, Loading, Mult, useToast } from "../components/ui.tsx";
 import type { IntroCheck, PieceReading, TitleCheck } from "../lib/api.ts";
-import { saveIdea } from "../lib/api.ts";
+import { readField, saveFields, saveIdea } from "../lib/api.ts";
+import type { Row } from "../lib/autosave.ts";
 import { takePendingIdea } from "../lib/draft.ts";
 import { lengthRule } from "../lib/emotions.ts";
 import { compact, day } from "../lib/format.ts";
 import { keys, useIdeas, useSavedVideos } from "../lib/hooks.ts";
-import { buildNotebook, type Chapter, type Entry, findPage, type NotebookPage, PAGE_NAMES, type PageKind, pageKey, pageOfPlace, TAB_NAMES, tocMatches, videoPages, withNotePart } from "../lib/notebook.ts";
+import { buildNotebook, type Chapter, type Entry, findPage, type NotebookPage, PAGE_NAMES, type PageKind, noteSave, notePages, pageKey, pageOfPlace, TAB_NAMES, tocMatches, videoPages, withNotePart } from "../lib/notebook.ts";
 import { dueWord, PLAN_STAGES, type PlanStep, planSteps, STAGES, stageLabel } from "../lib/nextStep.ts";
 import { navigate, useRoute } from "../lib/router.ts";
 import type { Idea, IdeaDraft, IdeaStatus } from "../lib/types.ts";
@@ -45,16 +47,20 @@ const noCounts = { cuts: 0, thumbs: 0 };
 const kindOf = (e: Entry) => (e.ideaId ? "video" : "note");
 const many = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** Writing open on the page and not saved yet, so turning the page asks first. */
-const Unsaved = createContext<(id: string, on: boolean) => void>(() => {});
-
+/** A one-off save (a button, a tick): shown at once, an error says so. */
 type Save = (patch: Partial<IdeaDraft>) => Promise<boolean>;
+/** What the owner typed, as they type (autosave): fails quietly, the box's status line says so. */
+type Write = (patch: Partial<IdeaDraft>) => Promise<void>;
+/** The newest saved text of one part, read when its box opens. */
+type Fresh = (field: keyof Idea) => () => Promise<string | null>;
 type Plan = ReturnType<typeof planSteps>;
 interface PageProps {
   idea: Idea;
   plan: Plan;
   scores: Parameters<typeof ScoreChips>[0]["scores"];
   save: Save;
+  write: Write;
+  fresh: Fresh;
   /** Keeps a reading the server just stored (a score) on the page at once. */
   keep: (patch: Partial<Idea>) => void;
   goto: (page: PageKind) => void;
@@ -81,11 +87,6 @@ export function Notebook() {
   const entry = page ? book.entries[page.entry] : undefined;
   const chapter = book.chapters.find((c) => index >= c.start && index < c.start + c.count);
 
-  const unsaved = useRef(new Set<string>());
-  const markUnsaved = useCallback((id: string, on: boolean) => {
-    if (on) unsaved.current.add(id); else unsaved.current.delete(id);
-  }, []);
-
   const show = (n: number) => {
     setPageKey(book.pages[n].key);
     keep(book.pages[n].key);
@@ -94,8 +95,6 @@ export function Notebook() {
   const go = (to: number) => {
     const n = Math.max(0, Math.min(book.pages.length - 1, to));
     if (n === index) { setContents(false); return; }
-    if (unsaved.current.size && !window.confirm("You have writing on this page that is not saved yet. Turn the page anyway?")) return;
-    unsaved.current.clear();
     show(n);
     // A page turned from part-way down starts at its top; one turned from the top stays put.
     const el = sheetTop.current;
@@ -173,9 +172,39 @@ export function Notebook() {
     void queryClient.invalidateQueries({ queryKey: keys.ideas });
     return ok;
   };
+  /** What the owner types in a box: only the parts that changed, on the page at once, kept on the device until saved. */
+  const writeTo = (id: string): Write => async (patch) => {
+    const before = queryClient.getQueryData<Idea[]>(keys.ideas)?.find((i) => i.id === id) as Row | undefined;
+    const base = Object.fromEntries(Object.keys(patch).map((k) => [k, before?.[k] ?? null]));
+    queryClient.setQueryData<Idea[]>(keys.ideas, (list) => list?.map((i) => (i.id === id ? { ...i, ...patch } as Idea : i)));
+    await saveFields("yt_ideas", id, patch as Row, base);
+  };
+  const freshOf = (id: string): Fresh => (field) => async () => {
+    const v = await readField("yt_ideas", id, field);
+    if (v === undefined) return null;
+    queryClient.setQueryData<Idea[]>(keys.ideas, (list) => list?.map((i) => (i.id === id ? { ...i, [field]: v } as Idea : i)));
+    return Array.isArray(v) ? v.join("\n") : typeof v === "string" ? v : "";
+  };
   const keepOn = (idea: Idea) => (patch: Partial<Idea>) => {
     queryClient.setQueryData<Idea[]>(keys.ideas, (list) => list?.map((i) => (i.id === idea.id ? { ...i, ...patch } : i)));
     void queryClient.invalidateQueries({ queryKey: keys.ideas });
+  };
+  const noteNow = (noteId: string) => notes.data?.find((n) => n.id === noteId);
+  /** A part of a line, as the owner types it: the whole line is written back. */
+  const writeNote = (p: Extract<NotebookPage, { kind: "note" }>) => async (body: string | null) => {
+    const note = queryClient.getQueryData<typeof notes.data>(notesKey)?.find((n) => n.id === p.noteId);
+    if (!note) throw new Error("That line is not here any more.");
+    const text = noteSave(note.text, p.part, body ?? "");
+    if (text === null) return;
+    queryClient.setQueryData<typeof notes.data>(notesKey, (list) => list?.map((n) => (n.id === note.id ? { ...n, text } : n)));
+    await saveFields("yt_notes", note.id, { text }, { text: note.text });
+  };
+  const freshNote = (p: Extract<NotebookPage, { kind: "note" }>) => async () => {
+    const text = await readField("yt_notes", p.noteId, "text");
+    const note = noteNow(p.noteId);
+    if (typeof text !== "string" || !note) return null;
+    queryClient.setQueryData<typeof notes.data>(notesKey, (list) => list?.map((n) => (n.id === note.id ? { ...n, text } : n)));
+    return notePages({ ...note, text }).find((x) => x.part === p.part)?.body ?? null;
   };
   const saveNote = async (p: Extract<NotebookPage, { kind: "note" }>, body: string): Promise<boolean> => {
     const note = notes.data?.find((n) => n.id === p.noteId);
@@ -237,7 +266,6 @@ export function Notebook() {
   const on = inEntry === entry.count - 1 ? null : page.kind === "idea" ? PAGE_NAMES[pages[inEntry + 1]] : "Next page";
 
   return (
-    <Unsaved.Provider value={markUnsaved}>
       <div className="notebook">
         <header className="nb-cover">
           <div className="nb-cover-row">
@@ -257,14 +285,15 @@ export function Notebook() {
             <DraftsProvider ideaId={page.idea.id}>
               <VideoPage
                 kind={page.page} idea={page.idea} plan={plan} scores={scores.get(page.idea.id)}
-                save={saveTo(page.idea)} keep={keepOn(page.idea)} goto={goPage} onEditAll={() => setEditing(page.idea)}
+                save={saveTo(page.idea)} write={writeTo(page.idea.id)} fresh={freshOf(page.idea.id)} keep={keepOn(page.idea)} goto={goPage} onEditAll={() => setEditing(page.idea)}
               />
             </DraftsProvider>
           ) : page.kind === "note" ? (
             <>
               <PaperText
                 label={single ? "This line" : page.heading} heading={!single} bare={single} kind="note" value={page.body} empty="Tap to write"
-                onSave={(v) => saveNote(page, v ?? "")} onTick={(t) => void saveNote(page, t)}
+                onSave={writeNote(page)} fresh={freshNote(page)} onTick={(t) => void saveNote(page, t)}
+                hold={(d) => (noteNow(page.noteId) && noteSave(noteNow(page.noteId)!.text, page.part, d) === null ? "A line can't be empty, so the old one is kept. Bin it in Lines to remember instead." : null)}
                 under={entry.count > 1 ? <p className="nb-help" style={{ margin: "0 0 10px" }}>Page {inEntry + 1} of {entry.count}</p> : null}
               />
               <p className="nb-foot"><a href="#/playbook/lines">Open Lines to remember</a></p>
@@ -287,7 +316,6 @@ export function Notebook() {
         {contents ? <Contents chapters={book.chapters} at={index} onGo={go} onClose={() => setContents(false)} onNew={() => { setContents(false); window.setTimeout(newIdea, 0); }} /> : null}
         {editor}
       </div>
-    </Unsaved.Provider>
   );
 }
 
@@ -483,7 +511,7 @@ function PlanPage({ idea, plan, scores, save, goto, onEditAll }: PageProps) {
   );
 }
 
-function TitlePage({ idea, scores, save, keep }: PageProps) {
+function TitlePage({ idea, scores, save, write, fresh, keep }: PageProps) {
   const templates = useTemplates();
   const lengthGoal = lengthRule((templates.data ?? []).filter((t) => t.kind === "title" && t.active).map((t) => t.body));
   const options = (idea.title_options ?? []).filter((t) => t.trim());
@@ -500,12 +528,12 @@ function TitlePage({ idea, scores, save, keep }: PageProps) {
       <PaperText
         label="Your title" kind="line" strong value={idea.title} empty="Tap to write the title" required maxLength={200}
         below={(draft) => <small className="muted">{count(draft)}</small>} hint={<TemplateHint kind="title" />}
-        onSave={(v) => save({ title: v ?? "" })}
+        onSave={(v) => write({ title: v ?? "" })} fresh={fresh("title")}
       />
       <p className="nb-help">{count(idea.title)}</p>
       <PaperText
         label="Other titles to try" kind="lines" value={options.join("\n")} empty="Tap to write other titles, one per line"
-        onSave={(v) => save({ title_options: (v ?? "").split("\n").map((t) => t.trim()).filter(Boolean) })}
+        onSave={(v) => write({ title_options: (v ?? "").split("\n").map((t) => t.trim()).filter(Boolean) })} fresh={fresh("title_options")}
         view={() => (
           <ul className="nb-options">
             {options.map((t) => (
@@ -532,13 +560,13 @@ function TitlePage({ idea, scores, save, keep }: PageProps) {
   );
 }
 
-function IntroPage({ idea, keep, save }: PageProps) {
+function IntroPage({ idea, keep, write, fresh }: PageProps) {
   return (
     <>
       <p className="nb-help">The first 5 seconds, one line at a time. Directions for your editor go in [brackets].</p>
       <div className="nb-card claude-card"><IntroMaker form={idea} /></div>
       <PaperText
-        label="Hook" kind="lines" value={idea.hook} empty="Tap to write the hook" hint={<TemplateHint kind="intro" />} onSave={(v) => save({ hook: v })}
+        label="Hook" kind="lines" value={idea.hook} empty="Tap to write the hook" hint={<TemplateHint kind="intro" />} onSave={(v) => write({ hook: v })} fresh={fresh("hook")}
         claude={(mine, add) => <ClaudeDraft part="hook" mine={mine} onAdd={add} />}
       />
       <div className="nb-card">
@@ -548,16 +576,16 @@ function IntroPage({ idea, keep, save }: PageProps) {
   );
 }
 
-function ScriptPage({ idea, save, keep }: PageProps) {
+function ScriptPage({ idea, save, write, fresh, keep }: PageProps) {
   return (
     <>
       <div className="nb-card"><ScriptStarter form={idea} where="notebook" /></div>
       <PaperText
-        label="What happens" kind="note" value={idea.concept} empty="Tap to write what happens: the challenge, the stakes, how it ends" onSave={(v) => save({ concept: v })} onTick={(t) => void save({ concept: t })}
+        label="What happens" kind="note" value={idea.concept} empty="Tap to write what happens: the challenge, the stakes, how it ends" onSave={(v) => write({ concept: v })} fresh={fresh("concept")} onTick={(t) => void save({ concept: t })}
         claude={(mine, add) => <ClaudeDraft part="concept" mine={mine} onAdd={add} />}
       />
       <PaperText
-        label="Outline" kind="note" value={idea.outline} empty="Tap to outline the beats, in the order they happen" minHeight={160} onSave={(v) => save({ outline: v })} onTick={(t) => void save({ outline: t })}
+        label="Outline" kind="note" value={idea.outline} empty="Tap to outline the beats, in the order they happen" minHeight={160} onSave={(v) => write({ outline: v })} fresh={fresh("outline")} onTick={(t) => void save({ outline: t })}
         claude={(mine, add) => <ClaudeDraft part="outline" mine={mine} onAdd={add} />}
       />
       <div className="nb-card"><ScriptScore form={idea} onScored={(check: PieceReading) => keep({ script_check: check })} /></div>
@@ -565,11 +593,11 @@ function ScriptPage({ idea, save, keep }: PageProps) {
   );
 }
 
-function ThumbnailPage({ idea, save }: PageProps) {
+function ThumbnailPage({ idea, write, fresh }: PageProps) {
   return (
     <>
       <PaperText
-        label="Thumbnail idea" kind="lines" value={idea.thumbnail_concept} empty="Tap to write what the picture shows, and the two or three words on it" hint={<TemplateHint kind="thumbnail" />} onSave={(v) => save({ thumbnail_concept: v })}
+        label="Thumbnail idea" kind="lines" value={idea.thumbnail_concept} empty="Tap to write what the picture shows, and the two or three words on it" hint={<TemplateHint kind="thumbnail" />} onSave={(v) => write({ thumbnail_concept: v })} fresh={fresh("thumbnail_concept")}
         claude={(mine, add) => <ClaudeDraft part="thumbnail" mine={mine} onAdd={add} />}
       />
       <div className="nb-card"><MyThumbnails idea={idea} /></div>
@@ -578,14 +606,14 @@ function ThumbnailPage({ idea, save }: PageProps) {
   );
 }
 
-function NotesPage({ idea, save, next }: PageProps & { next: ReactNode }) {
+function NotesPage({ idea, save, write, fresh, next }: PageProps & { next: ReactNode }) {
   const saved = useSavedVideos();
   const inspiration = saved.data?.find((v) => v.id === idea.inspiration_video_id);
   return (
     <>
       <PaperText
         label="Notes" heading kind="note" value={idea.notes} empty="Tap to write anything else about this video"
-        onSave={(v) => save({ notes: v })} onTick={(t) => void save({ notes: t })}
+        onSave={(v) => write({ notes: v })} fresh={fresh("notes")} onTick={(t) => void save({ notes: t })}
         claude={(mine, add) => <ClaudeDraft part="notes" mine={mine} onAdd={add} />}
         under={(
           <>
@@ -601,7 +629,8 @@ function NotesPage({ idea, save, next }: PageProps & { next: ReactNode }) {
       />
       <PaperText
         label="Inspiration link" kind="line" value={idea.inspiration_url} empty="Tap to add a link to a video that inspired it" inputType="url"
-        onSave={(v) => save({ inspiration_url: v })}
+        onSave={(v) => write({ inspiration_url: v })} fresh={fresh("inspiration_url")}
+        hold={(d) => (d.trim() && !/^https?:\/\//i.test(d.trim()) ? "The link should start with https://, so it isn't saved yet." : null)}
         view={(v) => <a href={v} target="_blank" rel="noreferrer">{v}</a>}
       />
     </>
@@ -620,16 +649,17 @@ function GrowingBox(props: { label: string; value: string; maxLength?: number; m
   return <textarea ref={box} className="textarea" autoFocus aria-label={props.label} value={props.value} maxLength={props.maxLength} onChange={(e) => props.onChange(e.target.value)} />;
 }
 
-/**
- * One part of a page. The owner's writing sits on ruled lines, one rule under each line of text; tap it
- * (or Write) and a box opens in its place, and Save keeps it. Boxes in a note tick without opening it.
- */
-function PaperText(props: {
+interface PaperProps {
   label: string;
   value: string | null | undefined;
   empty: string;
   kind: "note" | "lines" | "line";
-  onSave: (value: string | null) => Promise<boolean>;
+  /** Saves what the owner typed; throws when it could not (the status line says so, and it tries again). */
+  onSave: (value: string | null) => Promise<void>;
+  /** The newest saved text, read when the box opens: a box opens on what another device saved. */
+  fresh?: () => Promise<string | null>;
+  /** Why the writing as it stands can't be saved yet (it keeps the old text), or null. */
+  hold?: (draft: string) => string | null;
   onTick?: (value: string) => void;
   hint?: ReactNode;
   /** Bigger and bold: the title. */
@@ -640,6 +670,7 @@ function PaperText(props: {
   bare?: boolean;
   /** Shown between the name and the writing. */
   under?: ReactNode;
+  /** Never saved empty: the old text stays. */
   required?: boolean;
   maxLength?: number;
   minHeight?: number;
@@ -653,76 +684,104 @@ function PaperText(props: {
    * saves them at the end of their writing.
    */
   claude?: (mine: string, add: (next: string) => void) => ReactNode;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+}
+
+/**
+ * One part of a page. The owner's writing sits on ruled lines, one rule under each line of text; tap it
+ * (or Write) and a box opens in its place. What is typed saves itself a second after the owner stops, and
+ * at once when the box closes or the page turns; Done closes it. Boxes in a note tick without opening it.
+ */
+function PaperText(props: PaperProps) {
+  const [open, setOpen] = useState<string | null>(null);
   const toast = useToast();
-  const markUnsaved = useContext(Unsaved);
-  const id = useId();
   const value = props.value ?? "";
-  useEffect(() => {
-    markUnsaved(id, draft !== null && draft !== value);
-    return () => markUnsaved(id, false);
-  }, [draft, value, id, markUnsaved]);
-  const open = () => setDraft(value);
   const onPaper = (e: { target: EventTarget }) => {
     // A box being ticked, a link or a button on the page is not a tap to write.
     if ((e.target as HTMLElement).closest("label, input, a, button")) return;
-    open();
+    setOpen(value);
   };
-  const save = async () => {
-    if (draft === null) return;
-    const clean = props.kind === "line" ? draft.trim() : draft.replace(/\s+$/, "");
-    if (props.required && !clean) {
-      toast(`Write ${props.label.toLowerCase()} first.`, { error: true });
-      return;
-    }
-    setBusy(true);
-    const ok = clean === value ? true : await props.onSave(clean || null);
-    setBusy(false);
-    if (ok) setDraft(null);
-  };
-
   const what = props.label.toLowerCase();
   return (
     <section className={props.heading || props.bare ? "nb-section whole" : "nb-section"}>
       <div className="nb-section-head">
         {props.heading ? <h2 className="nb-h">{props.label}</h2> : <h3 className={props.bare ? "sr" : undefined}>{props.label}</h3>}
-        {draft === null ? <button type="button" className="btn btn-small" onClick={open} aria-label={`${value ? "Edit" : "Write"} ${what}`}>{value ? "Edit" : "Write"}</button> : null}
+        {open === null ? <button type="button" className="btn btn-small" onClick={() => setOpen(value)} aria-label={`${value ? "Edit" : "Write"} ${what}`}>{value ? "Edit" : "Write"}</button> : null}
       </div>
       {props.under}
-      {draft !== null ? (
-        <div className="nb-writing">
-          {props.kind === "note" ? (
-            <NotesBox label={props.label} value={draft} onChange={setDraft} alwaysEdit grow autoFocus minHeight={props.minHeight ?? 120} maxLength={props.maxLength} />
-          ) : props.kind === "lines" ? (
-            <GrowingBox label={props.label} value={draft} maxLength={props.maxLength} minHeight={props.minHeight ?? 140} onChange={setDraft} />
-          ) : (
-            <input className="input" autoFocus aria-label={props.label} type={props.inputType ?? "text"} value={draft} maxLength={props.maxLength} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />
-          )}
-          {props.below?.(draft)}
-          {props.hint}
-          <div className="row-wrap" style={{ gap: 8 }}>
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving" : "Save"}</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => setDraft(null)}>Cancel</button>
-          </div>
-        </div>
-      ) : value && props.view ? (
-        <div className="nb-tap" onClick={onPaper}>{props.view(value)}</div>
+      {open !== null ? (
+        <PaperEditing {...props} start={open} onDone={() => setOpen(null)} />
       ) : (
-        <div className={`nb-tap nb-lines${props.strong ? " strong" : ""}${value ? "" : props.kind === "line" ? " blank one" : " blank"}`} onClick={onPaper}>
-          {!value ? <span className="nb-empty">{props.empty}</span>
-            : props.kind === "note" ? <RichNote text={value} onChange={props.onTick} />
-            : props.kind === "lines" ? value.split("\n").map((l) => l.trim()).filter(Boolean).map((l, i) => (
-              <div key={i} className={/^\[.*\]$/.test(l) ? "nb-direction" : undefined}>{l}</div>
-            ))
-            : value}
-        </div>
+        <>
+          {value && props.view ? (
+            <div className="nb-tap" onClick={onPaper}>{props.view(value)}</div>
+          ) : (
+            <div className={`nb-tap nb-lines${props.strong ? " strong" : ""}${value ? "" : props.kind === "line" ? " blank one" : " blank"}`} onClick={onPaper}>
+              {!value ? <span className="nb-empty">{props.empty}</span>
+                : props.kind === "note" ? <RichNote text={value} onChange={props.onTick} />
+                : props.kind === "lines" ? value.split("\n").map((l) => l.trim()).filter(Boolean).map((l, i) => (
+                  <div key={i} className={/^\[.*\]$/.test(l) ? "nb-direction" : undefined}>{l}</div>
+                ))
+                : value}
+            </div>
+          )}
+          {props.claude?.(value, (next) => {
+            props.onSave(next).catch(() => toast("Not saved yet: no connection. It's kept on this device and saves when you're back online.", { error: true }));
+          })}
+        </>
       )}
-      {props.claude?.(draft ?? value, (next) => {
-        if (draft !== null) setDraft(next);
-        else void props.onSave(next);
-      })}
     </section>
+  );
+}
+
+/** The open box: saves as the owner types, and once more when it closes (Done, a page turn, leaving the app). */
+function PaperEditing(props: PaperProps & { start: string; onDone: () => void }) {
+  const [draft, setDraft] = useState(props.start);
+  const toast = useToast();
+  const clean = (d: string) => (props.kind === "line" ? d.trim() : d.replace(/\s+$/, "")) || null;
+  const saver = useAutosave<string>({
+    row: (d) => ({ value: clean(d) }),
+    hold: (row, d): Record<string, string> => {
+      const why = props.required && !row.value ? `${props.label} can't be empty, so the old one is kept.` : props.hold?.(d) ?? null;
+      return why ? { value: why } : {};
+    },
+    patch: async (_id, fields) => props.onSave((fields.value as string | null) ?? null),
+  }, { id: "box", form: props.start });
+  const change = (next: string) => {
+    setDraft(next);
+    saver.change(next);
+  };
+  // What another device saved since this one last looked, swapped in before the owner types.
+  useEffect(() => {
+    let live = true;
+    props.fresh?.().then((newest) => {
+      if (live && newest !== null && newest !== props.start && saver.reset(newest)) setDraft(newest);
+    }, () => { /* offline: the text this device has */ });
+    return () => { live = false; };
+    // Once, when the box opens.
+  }, []);
+  const done = async () => {
+    const saved = await saver.flush();
+    if (!saved) toast("Not saved yet: no connection. It's kept on this device and saves when you're back online.", { error: true });
+    props.onDone();
+  };
+  return (
+    <>
+      <div className="nb-writing">
+        {props.kind === "note" ? (
+          <NotesBox label={props.label} value={draft} onChange={change} alwaysEdit grow autoFocus minHeight={props.minHeight ?? 120} maxLength={props.maxLength} />
+        ) : props.kind === "lines" ? (
+          <GrowingBox label={props.label} value={draft} maxLength={props.maxLength} minHeight={props.minHeight ?? 140} onChange={change} />
+        ) : (
+          <input className="input" autoFocus aria-label={props.label} type={props.inputType ?? "text"} value={draft} maxLength={props.maxLength} onChange={(e) => change(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void done(); }} />
+        )}
+        {props.below?.(draft)}
+        {props.hint}
+        <div className="save-row">
+          <button type="button" className="btn btn-primary" onClick={() => void done()}>Done</button>
+          <SaveStatus state={saver.state} />
+        </div>
+      </div>
+      {props.claude?.(draft, change)}
+    </>
   );
 }

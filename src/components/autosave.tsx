@@ -72,6 +72,9 @@ export function SaveStatus({ state }: { state: SaveState }) {
   return <span className={`save-status${warn ? " warn" : ""}`} role="status" aria-live="polite">{saveStatusText(state)}</span>;
 }
 
+/** One pass at a time, however many times the effect runs. */
+let resuming = false;
+
 /**
  * Sends what was typed on this device but never saved (the app was closed, or the connection dropped), when
  * the app opens and whenever the connection comes back.
@@ -82,20 +85,19 @@ export function useResumeUnsaved(): void {
   const latest = useRef({ queryClient, toast });
   latest.current = { queryClient, toast };
   useEffect(() => {
-    let busy = false;
     const run = async () => {
-      if (busy) return;
-      busy = true;
+      if (resuming) return;
+      resuming = true;
       try {
         const sent = await resumeUnsaved();
         if (sent > 0) {
-          await latest.current.queryClient.invalidateQueries();
           latest.current.toast("Saved what you wrote while offline.");
+          void latest.current.queryClient.invalidateQueries();
         }
       } catch {
         // Still offline: tried again when the connection comes back.
       } finally {
-        busy = false;
+        resuming = false;
       }
     };
     void run();

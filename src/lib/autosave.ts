@@ -71,12 +71,19 @@ export class Autosaver<F> {
     this.form = form;
     this.changed = true;
     if (this.timer) clearTimeout(this.timer);
+    const held = this.heldNow();
     if (this.pending()) {
-      this.set({ status: "waiting", held: this.current.held });
+      this.set({ status: "waiting", held });
       this.timer = setTimeout(() => void this.flush(), this.opts.delay ?? SAVE_DELAY);
-    } else if (this.current.status === "waiting") {
-      this.set({ status: this.saved ? "saved" : "idle", held: this.current.held });
+    } else {
+      this.set({ status: this.current.status === "waiting" ? (this.saved ? "saved" : "idle") : this.current.status, held });
     }
+  }
+
+  /** Why part of the form, as it stands, cannot be saved yet. */
+  private heldNow(): string | null {
+    const spec = this.spec();
+    return Object.values(spec.hold?.(spec.row(this.form), this.form) ?? {})[0] ?? null;
   }
 
   /** Saves now (after any save already running). True when everything that can be saved is saved. */

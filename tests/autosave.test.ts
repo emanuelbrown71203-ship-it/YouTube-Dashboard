@@ -97,6 +97,15 @@ describe("Autosave", () => {
     expect(s.state.held).toBeNull();
   });
 
+  it("says at once why something is held, even when nothing else waits to be saved", () => {
+    const r = recorder({ hold: (row): Record<string, string> => (row.title ? {} : { title: "Your title is empty, so the old one is kept." }) });
+    const s = new Autosaver(() => r.spec, start());
+    s.change({ title: "", hook: null });
+    expect(s.state.held).toBe("Your title is empty, so the old one is kept.");
+    s.change({ title: "Old", hook: null });
+    expect(s.state.held).toBeNull();
+  });
+
   it("makes a new row once it has what it needs, and only once", async () => {
     const r = recorder({ ready: (f) => f.title.trim() !== "" });
     const s = new Autosaver(() => r.spec, start({ title: "" }, null));
@@ -204,5 +213,14 @@ describe("Autosave: what each editor saves", () => {
       in_suggested: false, suggestion: null, created_at: "2026-12-01", updated_at: "2026-12-02",
     } as unknown as IdeaDraft;
     expect(ideaRow(form)).toEqual({ title: "A", title_options: ["B"], hook: null });
+  });
+});
+
+describe("Autosave: the notebook", () => {
+  it("a note part is written back into the whole line, and an emptied line is held", async () => {
+    const { noteSave } = await import("../src/lib/notebook.ts");
+    expect(noteSave("Podcast\nold point\n\nVideo\nkeep this", 0, "new point")).toBe("Podcast\nnew point\n\nVideo\nkeep this");
+    expect(noteSave("just one line", null, "  ")).toBeNull();
+    expect(noteSave("Podcast\nold\n\nVideo\nkeep", 0, "")).toBe("Podcast\n\nVideo\nkeep");
   });
 });
