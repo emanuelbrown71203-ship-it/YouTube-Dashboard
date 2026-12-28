@@ -6,7 +6,7 @@
 import {
   analytics, type Api, COMMENTS_SCOPE, type Deps, getConfig, HttpError, mapLimit, reportObjects, setConfig, type Sql, ytGet,
 } from "./google.ts";
-import type { PublicVideo } from "./scoring.ts";
+import { creatorShownIds, type PublicVideo, type RecentUpload } from "./scoring.ts";
 
 // ---------------------------------------------------------------------------
 // The AI
@@ -242,6 +242,89 @@ export async function nameTopics(deps: Deps, until: number): Promise<Record<stri
     select count(*)::int as left from public.yt_videos
     where removed_at is null and coalesce(topic_source, 'guess') = 'guess'`;
   return { named, left };
+}
+
+/** At most this many of a creator's videos go to the AI per turn of the extras. */
+const CREATOR_READS_PER_TURN = 120;
+
+/**
+ * Which game each followed creator's shown videos are (their newest per format and every hit), and the
+ * video's idea in a few words, for the Creators pages. Every video is asked about once, even when the AI
+ * cannot tell, so nothing is asked twice.
+ */
+export async function readCreatorVideos(deps: Deps, until: number): Promise<Record<string, unknown>> {
+  const { sql } = deps;
+  if (!(await aiReady(sql))) return { skipped: "The AI helper is not switched on." };
+  const channels = await sql`
+    select id, title, typical_long, typical_short, recent_long, recent_short
+    from public.yt_research_channels where watched order by watched_at nulls last`;
+  const now = deps.now();
+  const wanted: { id: string; channel_id: string; channel: string; title: string }[] = [];
+  // deno-lint-ignore no-explicit-any
+  for (const c of channels as any[]) {
+    for (const format of ["long", "short"] as const) {
+      const recent = ((format === "long" ? c.recent_long : c.recent_short) ?? []) as RecentUpload[];
+      const typical = Number(format === "long" ? c.typical_long : c.typical_short) || null;
+      const byId = new Map(recent.map((r) => [r.id, r]));
+      for (const id of creatorShownIds(recent, typical, format, now)) {
+        wanted.push({ id, channel_id: c.id, channel: c.title ?? "", title: byId.get(id)?.title ?? "" });
+      }
+    }
+  }
+  const done = wanted.length
+    ? new Set(((await sql`select id from public.yt_creator_videos where id = any(${wanted.map((w) => w.id)})`) as { id: string }[]).map((r) => r.id))
+    : new Set<string>();
+  const unread = [...new Map(wanted.filter((w) => !done.has(w.id)).map((w) => [w.id, w])).values()];
+  const batch = unread.slice(0, CREATOR_READS_PER_TURN);
+  if (batch.length === 0) return { read: 0, left: 0 };
+  const known = await sql`
+    select topic from (
+      select topic, count(*) as n from public.yt_videos where removed_at is null and topic is not null group by topic
+      union all
+      select game, count(*) from public.yt_creator_videos where game is not null group by game
+    ) t group by topic order by sum(n) desc limit 120`;
+  let read = 0;
+  await mapLimit(chunks(batch, 60), 2, async (part) => {
+    if (Date.now() >= until) return;
+    const out = await ask(deps, {
+      system:
+        "You read the videos of YouTube gaming creators. For each video give the game it is about and its idea. " +
+        "game: the game's full, official name, spelled and capitalised the way the publisher writes it (\"Elden Ring\", \"Baldur's Gate 3\", " +
+        "\"Resident Evil 4\", \"Cuphead\"); reuse a name from the list when it is the same game; never a hashtag, an abbreviation, a game mode, " +
+        "a character or a genre; null when the video is not about one game or you cannot tell. " +
+        "idea: what the video does, in at most 8 plain words and without the game's name, like \"Beat it using only the starting weapon\" " +
+        "or \"Every boss, but each one gets faster\". No hype words, no emojis, no capitals for shouting. null when the title gives no idea.",
+      prompt: `Names already in use: ${JSON.stringify((known as { topic: string }[]).map((k) => k.topic))}\n\nCreator videos:\n${
+        JSON.stringify(part.map((v) => ({ id: v.id, channel: v.channel, title: v.title })))
+      }`,
+      schema: {
+        type: "object", additionalProperties: false, required: ["videos"],
+        properties: {
+          videos: {
+            type: "array",
+            items: {
+              type: "object", additionalProperties: false, required: ["id", "game", "idea"],
+              properties: { id: { type: "string" }, game: { type: ["string", "null"] }, idea: { type: ["string", "null"] } },
+            },
+          },
+        },
+      },
+    });
+    // deno-lint-ignore no-explicit-any
+    const answers = new Map(((out?.videos ?? []) as any[]).map((v) => [String(v.id), v]));
+    const rows = part.map((v) => {
+      const a = answers.get(v.id);
+      const game = typeof a?.game === "string" && a.game.trim() ? a.game.trim().slice(0, 100) : null;
+      const idea = typeof a?.idea === "string" && a.idea.trim() ? a.idea.replace(/\s+/g, " ").trim().slice(0, 120) : null;
+      return { id: v.id, channel_id: v.channel_id, game, idea };
+    });
+    await sql`
+      insert into public.yt_creator_videos (id, channel_id, game, idea)
+      select x.id, x.channel_id, x.game, x.idea from jsonb_to_recordset(${sql.json(rows)}) as x(id text, channel_id text, game text, idea text)
+      on conflict (id) do nothing`;
+    read += rows.length;
+  });
+  return { read, left: Math.max(0, unread.length - read) };
 }
 
 function chunks<T>(items: T[], size: number): T[][] {

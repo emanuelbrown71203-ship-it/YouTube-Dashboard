@@ -845,6 +845,10 @@ describe.skipIf(!dbUrl)("yt-api against a local database", () => {
     expect(watch.status).toBe(200);
     const row = watch.data.channel;
     expect(row.watched).toBe(true);
+    expect(row.creator_game).toBeNull();
+    const gamer = await call("POST", "/research", { user: OWNER, body: { action: "channel_watch", channel_id: mock.universe[7].id, game: " Valheim " } });
+    expect(gamer.data.channel.creator_game).toBe("Valheim");
+    await sql`update public.yt_research_channels set watched = false where id = ${mock.universe[7].id}`;
     expect(row.typical_long).toBeGreaterThan(0);
     expect(row.recent_long.length).toBeGreaterThan(4);
     expect(row.recent_long.length).toBeLessThanOrEqual(30);
@@ -880,18 +884,69 @@ describe.skipIf(!dbUrl)("yt-api against a local database", () => {
     await sql`update public.yt_research_channels set watched = false where id = ${id}`;
   });
 
+  it("lets the owner follow up to 50 creators", async () => {
+    const { call, mock } = setup();
+    const fill = async (others: number, except: string) => {
+      const [{ n }] = await sql`select count(*)::int as n from public.yt_research_channels where watched and id <> ${except}`;
+      for (let i = n; i < others; i++) {
+        await sql`insert into public.yt_research_channels (id, title, watched, watched_at) values (${`UCfill${String(i).padStart(18, "0")}`}, 'Filler', true, now())
+                  on conflict (id) do update set watched = true`;
+      }
+    };
+    await fill(49, mock.universe[8].id);
+    expect((await call("POST", "/research", { user: OWNER, body: { action: "channel_watch", channel_id: mock.universe[8].id } })).status).toBe(200);
+    await fill(50, mock.universe[9].id);
+    const full = await call("POST", "/research", { user: OWNER, body: { action: "channel_watch", channel_id: mock.universe[9].id } });
+    expect(full.status).toBe(400);
+    expect(full.data.code).toBe("too_many");
+    expect(full.data.error).toContain("50 creators");
+    await sql`update public.yt_research_channels set watched = false where id like 'UCfill%' or id = ${mock.universe[8].id}`;
+  });
+
   it("refreshes stale watched channels during a sync", async () => {
-    const [{ id }] = await sql`
-      update public.yt_research_channels set baseline_long_at = now() - interval '2 days', typical_long = -1
-       where watched returning id`;
-    const { call } = setup();
+    const { call, mock } = setup();
+    const ids = mock.universe.slice(1, 15).map((c) => c.id);
+    for (const cid of ids) {
+      await sql`insert into public.yt_research_channels (id, title, watched, watched_at) values (${cid}, 'Creator', true, now())
+                on conflict (id) do update set watched = true`;
+    }
+    const id = mock.universe[5].id;
+    await sql`update public.yt_research_channels set baseline_long_at = now() - interval '2 days', typical_long = -1 where watched`;
     const res = await call("POST", "/sync", { user: OWNER });
-    expect(res.data.summary.steps.watched_channels).toMatchObject({ ok: true, refreshed: 1 });
+    expect(res.data.summary.steps.watched_channels).toMatchObject({ ok: true, refreshed: 14 });
+    await sql`update public.yt_research_channels set watched = false where watched and id <> ${id}`;
     const [row] = await sql`select typical_long, baseline_long_at > now() - interval '1 minute' as fresh from public.yt_research_channels where id = ${id}`;
     expect(row.typical_long).toBeGreaterThan(0);
     expect(row.fresh).toBe(true);
   });
 
+
+  it("reads which game each creator's shown videos are and their idea", async () => {
+    const [{ value: secret }] = await sql`select value from public.yt_private where key = 'cron_secret'`;
+    const [{ id: runId }] = await sql`select id from public.yt_sync_runs order by id desc limit 1`;
+    const { call, deps } = setup();
+    const plain = await call("POST", "/sync/extras", { headers: { "x-cron-secret": secret }, body: { run_id: runId, hop: 0 } });
+    expect(plain.data.steps.creator_videos.skipped).toBeTruthy();
+
+    await sql`insert into public.yt_private (key, value) values ('anthropic_api_key', 'sk-ant-test') on conflict (key) do update set value = excluded.value`;
+    const asked: string[] = [];
+    deps.claude = async (_key, req) => {
+      if (!req.prompt.includes("Creator videos:")) return { videos: [], comments: [], results: [] };
+      const list = JSON.parse(req.prompt.slice(req.prompt.indexOf("Creator videos:") + 15)) as { id: string; channel: string; title: string }[];
+      asked.push(...list.map((v) => v.id));
+      return { videos: list.map((v, i) => ({ id: v.id, game: i ? "Elden Ring" : null, idea: i ? "Beat it with only the starting weapon" : null })) };
+    };
+    const first = await call("POST", "/sync/extras", { headers: { "x-cron-secret": secret }, body: { run_id: runId, hop: 0 } });
+    expect(first.data.steps.creator_videos.read).toBeGreaterThan(5);
+    expect(first.data.steps.creator_videos.left).toBe(0);
+    const [{ n }] = await sql`select count(*)::int as n from public.yt_creator_videos where channel_id in (select id from public.yt_research_channels where watched)`;
+    expect(n).toBe(asked.length);
+    const [labelled] = await sql`select game, idea from public.yt_creator_videos where id = ${asked[1]}`;
+    expect(labelled).toEqual({ game: "Elden Ring", idea: "Beat it with only the starting weapon" });
+    const again = await call("POST", "/sync/extras", { headers: { "x-cron-secret": secret }, body: { run_id: runId, hop: 0 } });
+    expect(again.data.steps.creator_videos.read).toBe(0);
+    await sql`update public.yt_private set value = '' where key = 'anthropic_api_key'`;
+  });
   it("suggests ideas with clear titles, follows up an upload that beat its usual, and drafts a script", async () => {
     const { call, deps } = setup();
     const [{ value: secret }] = await sql`select value from public.yt_private where key = 'cron_secret'`;

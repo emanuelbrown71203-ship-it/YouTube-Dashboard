@@ -16,7 +16,7 @@ const BASELINE_TTL_MS = 7 * 86_400_000;
 const MAX_CHANNELS_PER_RUN = 40;
 /** YouTube's Gaming category. */
 const GAMING = "20";
-export const MAX_WATCHED = 25;
+export const MAX_WATCHED = 50;
 const DAY_MS = 86_400_000;
 
 type Format = "short" | "long";
@@ -147,7 +147,7 @@ export async function refreshWatched(api: Api, limit = 10): Promise<number> {
 async function channelRow(sql: Sql, id: string) {
   const [row] = await sql`
     select id, title, handle, thumbnail_url, country, published_at, subscribers, subscribers_hidden, views, videos,
-           watched, watched_at, typical_long, typical_short, uploads_30d_long, uploads_30d_short,
+           watched, watched_at, creator_game, typical_long, typical_short, uploads_30d_long, uploads_30d_short,
            recent_long, recent_short, baseline_long_at, baseline_short_at, stats_at
     from public.yt_research_channels where id = ${id}`;
   return row ?? null;
@@ -190,17 +190,19 @@ async function channelLookup(api: Api, input: string) {
   };
 }
 
-async function channelWatch(api: Api, channelId: string) {
+/** Follow a creator on the Creators tab: game = the game they are followed for, empty = a variety creator. */
+async function channelWatch(api: Api, channelId: string, game: string | null) {
   const sql = api.deps.sql;
   if (!/^UC[\w-]{22}$/.test(channelId)) throw new HttpError(400, "bad_request", "That is not a YouTube channel id.");
   const [{ n }] = await sql`select count(*)::int as n from public.yt_research_channels where watched and id <> ${channelId}`;
   if (n >= MAX_WATCHED) {
-    throw new HttpError(400, "too_many", `You can watch up to ${MAX_WATCHED} channels. Stop watching one first.`);
+    throw new HttpError(400, "too_many", `You can follow up to ${MAX_WATCHED} creators. Stop following one first.`);
   }
   await refreshChannel(api, channelId);
   await sql`
     update public.yt_research_channels
-       set watched = true, watched_at = coalesce(watched_at, now())
+       set watched = true, watched_at = coalesce(watched_at, now()),
+           creator_game = ${game?.replace(/\s+/g, " ").trim().slice(0, 100) || null}
      where id = ${channelId}`;
   const usedToday = await closeApi(api);
   return { channel: await channelRow(sql, channelId), quota: { used_today: usedToday, daily_budget: DAILY_BUDGET } };
@@ -853,7 +855,7 @@ export async function research(deps: Deps, body: any): Promise<unknown> {
       case "channel_lookup":
         return await channelLookup(api, String(body.input ?? ""));
       case "channel_watch":
-        return await channelWatch(api, String(body.channel_id ?? ""));
+        return await channelWatch(api, String(body.channel_id ?? ""), typeof body.game === "string" ? body.game : null);
       case "video_lookup":
         return await lookupVideo(api, String(body.url ?? ""));
       case "explain": {

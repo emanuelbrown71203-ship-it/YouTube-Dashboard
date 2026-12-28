@@ -6,7 +6,7 @@ import {
   HttpError, mapLimit, openApi, playlistFor, type Report, reportObjects, setConfig, type Sql,
 } from "./google.ts";
 import {
-  logChanges, nameTopics, readComments, syncComments, syncFeeders, syncFirstDays, syncReach, syncTestDays, syncTopics, tickGoals,
+  logChanges, nameTopics, readComments, readCreatorVideos, syncComments, syncFeeders, syncFirstDays, syncReach, syncTestDays, syncTopics, tickGoals,
 } from "./growth.ts";
 import { queueSuggestionsIfDue } from "./ideas.ts";
 import { coverGames, coverIdeas, coverOutside, countStaleIdeas, refreshWatched } from "./research.ts";
@@ -448,7 +448,7 @@ export async function runSync(deps: Deps, source: string): Promise<{ status: str
     await step("goals", async () => { await tickGoals(sql); });
 
     // 9. Channels on the watch list
-    await step("watched_channels", async () => ({ refreshed: await refreshWatched(session, 10) }));
+    await step("watched_channels", async () => ({ refreshed: await refreshWatched(session, 15) }));
   } catch (err) {
     fatal = describe(err);
     deps.log?.("sync failed:", fatal);
@@ -513,6 +513,8 @@ export async function runExtras(deps: Deps, runId: number, hop: number): Promise
 
   await step("games", () => nameTopics(deps, until));
   await step("comments_read", () => readComments(deps, until));
+  // Which game each followed creator's shown videos are, and their idea in a few words.
+  if (Date.now() < until) await step("creator_videos", () => readCreatorVideos(deps, until));
   // Outlier searches for the games the owner has ideas under, so their scores never wait on a manual search.
   if (Date.now() < until) await step("idea_research", () => coverGames(deps, { limit: 2, until }));
   // Then each idea by itself: has this exact video been made, and how did it do? A check takes a
@@ -537,11 +539,13 @@ export async function runExtras(deps: Deps, runId: number, hop: number): Promise
   }
   if (api) await closeApi(api).catch(() => undefined);
 
-  const progress = Number(steps.games?.named ?? 0) + Number(steps.comments_read?.read ?? 0) + Number(steps.feeders?.videos ?? 0)
+  const progress = Number(steps.games?.named ?? 0) + Number(steps.comments_read?.read ?? 0) + Number(steps.creator_videos?.read ?? 0)
+    + Number(steps.feeders?.videos ?? 0)
     + Number(steps.first_days?.videos ?? 0) + (Array.isArray(steps.idea_research?.searched) ? steps.idea_research.searched.length : 0)
     + (Array.isArray(steps.idea_checks?.checked) ? steps.idea_checks.checked.length : 0)
     + (Array.isArray(steps.thumb_research?.searched) ? steps.thumb_research.searched.length : 0);
-  const left = Number(steps.games?.left ?? 0) + Number(steps.comments_read?.left ?? 0) + Number(steps.feeders?.left ?? 0)
+  const left = Number(steps.games?.left ?? 0) + Number(steps.comments_read?.left ?? 0) + Number(steps.creator_videos?.left ?? 0)
+    + Number(steps.feeders?.left ?? 0)
     + Number(steps.first_days?.left ?? 0) + (steps.idea_research?.skipped ? 0 : Number(steps.idea_research?.left ?? 0))
     + (steps.idea_checks?.skipped ? 0 : Number(steps.idea_checks?.left ?? 0))
     + (steps.thumb_research?.skipped ? 0 : Number(steps.thumb_research?.left ?? 0));
