@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useResumeUnsaved } from "./components/autosave.tsx";
 import { PullToRefresh } from "./components/pull.tsx";
 import { Icon, Loading, useToast } from "./components/ui.tsx";
 import { ensureSession, finishGoogleSignIn, whoami } from "./lib/api.ts";
@@ -94,6 +95,8 @@ function Shell(props: { google: GoogleResult | null; clearGoogle: () => void; on
   const latest = runs.data?.[0];
   const wasRunning = useRef(false);
   const { google, clearGoogle } = props;
+  // Writing left on this device unsaved (closed while offline) goes up now, and when the connection returns.
+  useResumeUnsaved();
 
   const handled = useRef<GoogleResult | null>(null);
   useEffect(() => {

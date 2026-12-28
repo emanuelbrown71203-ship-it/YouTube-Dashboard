@@ -95,6 +95,11 @@ export class Autosaver<F> {
     return true;
   }
 
+  /** Back in use after `dispose` (React runs an effect's clean-up and set-up again in development). */
+  revive(): void {
+    this.disposed = false;
+  }
+
   /** No more timers. A flush already asked for still finishes. */
   dispose(): void {
     this.disposed = true;
@@ -234,4 +239,22 @@ export async function resumeLocal(
     }
   }
   return pushed;
+}
+
+// ---------------------------------------------------------------------------
+// What each editor saves
+// ---------------------------------------------------------------------------
+
+/** Fields of an idea the browser never writes: the AI's readings (server only), and what waits to be kept with it. */
+const NOT_IDEA_FIELDS = [
+  "id", "created_at", "updated_at", "template_check", "template_checked_at", "intro_check", "intro_checked_at", "title_check",
+  "script_check", "pending_refs", "pending_drafts", "in_suggested", "suggested_at", "suggestion",
+];
+
+/** An idea's own fields as they are stored: the title trimmed, other titles trimmed with the empty ones dropped. */
+export function ideaRow(form: import("./types.ts").IdeaDraft): Row {
+  const row = without(form as Row, NOT_IDEA_FIELDS);
+  row.title = (form.title ?? "").trim();
+  if (Array.isArray(form.title_options)) row.title_options = form.title_options.map((t) => t.trim()).filter(Boolean);
+  return row;
 }

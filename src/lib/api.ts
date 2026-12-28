@@ -2,9 +2,10 @@
 // against the generated database types at compile time.
 
 import { type IntroPartKey, MIN_OUTLIER_VIEWS } from "../../supabase/functions/yt-api/scoring.ts";
-import type { Json } from "./database.types.ts";
+import type { Database, Json } from "./database.types.ts";
 import type { Draft, DraftPart, IntroItem, NewDraft } from "./drafts.ts";
 import type { Emotion } from "./emotions.ts";
+import { ideaRow, type KeyStore, type Row, dropLocal, keepLocal, resumeLocal } from "./autosave.ts";
 import { FUNCTION_URL, supabase, SUPABASE_KEY } from "./supabase.ts";
 import type {
   Channel, Connection, CreatorVideo, DailyRow, FormatDailyRow, Idea, IdeaDraft, KeywordResponse, KeywordRow, MyFormat,
@@ -457,9 +458,9 @@ export const draftIntros = (body: {
 
 export async function saveIdea(draft: IdeaDraft): Promise<Idea> {
   // The AI's readings (against the templates, and of the intro) are written by the server only, never from here, and
-  // references waiting for the idea to be saved go in their own table once it is.
-  const { id, template_check: _check, template_checked_at: _checkedAt, intro_check: _intro, intro_checked_at: _introAt, title_check: _titles, script_check: _script, pending_refs: _refs, pending_drafts: _drafts, in_suggested: _waiting, suggested_at: _suggested, suggestion: _why, ...fields } = draft;
-  const clean = { ...fields, title: fields.title.trim() };
+  // references waiting for the idea to be saved go in their own table once it is (`ideaRow` leaves them out).
+  const id = draft.id;
+  const clean = ideaRow(draft) as Database["public"]["Tables"]["yt_ideas"]["Insert"];
   if (!clean.title) throw new ApiError("Give the idea a title first.", "bad_request");
   const query = id
     ? supabase.from("yt_ideas").update(clean).eq("id", id).select(IDEA_COLUMNS)
@@ -468,6 +469,74 @@ export async function saveIdea(draft: IdeaDraft): Promise<Idea> {
   fail(error);
   if (!data?.[0]) throw new ApiError("That idea could not be saved. Reload and try again.", "not_saved");
   return data[0] as unknown as Idea;
+}
+
+// ---------------------------------------------------------------------------
+// Autosave: the fields the owner changed, one row at a time
+// ---------------------------------------------------------------------------
+
+/** The tables the owner writes in. Autosave writes them field by field, so two devices never wipe each other's parts. */
+export type AutosaveTable = "yt_ideas" | "yt_goals" | "yt_tests" | "yt_notes" | "yt_templates" | "yt_scripts" | "yt_idea_refs";
+const AUTOSAVE_TABLES: string[] = ["yt_ideas", "yt_goals", "yt_tests", "yt_notes", "yt_templates", "yt_scripts", "yt_idea_refs"];
+
+type Failure = { message: string; code?: string } | null;
+/** One of those tables without the generated column types: each editor names its own fields. */
+const loose = (name: AutosaveTable) => supabase.from(name) as unknown as {
+  update(values: Row): { eq(column: string, value: string): { select(columns: string): PromiseLike<{ data: Row[] | null; error: Failure }> } };
+  select(columns: string): { eq(column: string, value: string): { maybeSingle(): PromiseLike<{ data: Row | null; error: Failure }> } };
+};
+
+/** This device's storage for unsaved copies, or null where it cannot be used (some private windows). */
+function deviceStore(): KeyStore | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+async function writeFields(name: AutosaveTable, id: string, fields: Row): Promise<void> {
+  const { data, error } = await loose(name).update(fields).eq("id", id).select("id");
+  fail(error);
+  if (!data?.length) throw new ApiError("That could not be saved. Reload and try again.", "not_saved");
+}
+
+/**
+ * Saves the fields the owner changed. A copy stays on this device until the save has gone through, so
+ * closing the app or losing the connection loses nothing (`resumeUnsaved` sends it later). `base` is what the
+ * database held for those fields before.
+ */
+export async function saveFields(name: AutosaveTable, id: string, fields: Row, base: Row): Promise<void> {
+  const store = deviceStore();
+  try {
+    if (store) keepLocal(store, name, id, fields, base);
+  } catch {
+    // The device's storage is full: the save still goes.
+  }
+  await writeFields(name, id, fields);
+  try {
+    if (store) dropLocal(store, name, id, fields);
+  } catch {
+    // Left for resumeUnsaved, which sees it is already saved.
+  }
+}
+
+/** One field of one row as saved now (undefined when the row is not there). */
+export async function readField(name: AutosaveTable, id: string, field: string): Promise<unknown> {
+  const { data, error } = await loose(name).select(field).eq("id", id).maybeSingle();
+  fail(error);
+  return data ? data[field] ?? null : undefined;
+}
+
+/** Sends what was typed on this device but not saved (the app was closed, or offline). Gives back how many went up. */
+export async function resumeUnsaved(): Promise<number> {
+  const store = deviceStore();
+  if (!store) return 0;
+  const known = (t: string): t is AutosaveTable => AUTOSAVE_TABLES.includes(t);
+  return resumeLocal(store, {
+    read: async (t, id, field) => (known(t) ? readField(t, id, field) : undefined),
+    write: async (t, id, fields) => { if (known(t)) await writeFields(t, id, fields); },
+  });
 }
 
 export async function setIdeaTrashed(id: string, trashed: boolean): Promise<void> {

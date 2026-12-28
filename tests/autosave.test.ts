@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Autosaver, type AutosaveSpec, type KeyStore, type Row, dropLocal, keepLocal, resumeLocal } from "../src/lib/autosave.ts";
+import { Autosaver, type AutosaveSpec, type KeyStore, type Row, dropLocal, ideaRow, keepLocal, resumeLocal } from "../src/lib/autosave.ts";
+import type { IdeaDraft } from "../src/lib/types.ts";
 
 type Form = { title: string; hook: string | null };
 
@@ -84,7 +85,7 @@ describe("Autosave", () => {
   });
 
   it("holds back what cannot be saved and saves the rest", async () => {
-    const r = recorder({ hold: (row) => (row.title ? {} : { title: "Your title is empty, so the old one is kept." }) });
+    const r = recorder({ hold: (row): Record<string, string> => (row.title ? {} : { title: "Your title is empty, so the old one is kept." }) });
     const s = new Autosaver(() => r.spec, start());
     s.change({ title: "  ", hook: "a" });
     expect(await s.flush()).toBe(true);
@@ -174,10 +175,11 @@ describe("Autosave: copies kept on the device", () => {
     keepLocal(st, "yt_goals", "g1", { plan: "p" }, { plan: null }, now);
     const writes: [string, string, Row][] = [];
     const db = {
-      read: async (table: string, id: string) => (
+      read: async (_table: string, id: string) => (
         id === "i1" ? "was" : id === "i2" ? "newer from the laptop" : id === "n1" ? "old" : id === "g1" ? null : "x"
       ),
       write: async (table: string, id: string, fields: Row) => {
+        if (!table) throw new Error("no table");
         if (id === "n1") throw new Error("offline");
         writes.push([table, id, fields]);
       },
@@ -192,5 +194,15 @@ describe("Autosave: copies kept on the device", () => {
     keepLocal(st, "yt_ideas", "gone", { hook: "a" }, { hook: null });
     expect(await resumeLocal(st, { read: async () => undefined, write: async () => { throw new Error("no"); } })).toBe(0);
     expect(st.length).toBe(0);
+  });
+});
+
+describe("Autosave: what each editor saves", () => {
+  it("an idea's row is its own fields, cleaned", () => {
+    const form = {
+      id: "x", title: " A ", title_options: [" B ", " "], hook: null, template_check: null, title_check: null, pending_refs: [], pending_drafts: [],
+      in_suggested: false, suggestion: null, created_at: "2026-12-01", updated_at: "2026-12-02",
+    } as unknown as IdeaDraft;
+    expect(ideaRow(form)).toEqual({ title: "A", title_options: ["B"], hook: null });
   });
 });
