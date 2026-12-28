@@ -1155,3 +1155,15 @@ button.nb-step { cursor: pointer; }
   .idea-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .idea-toolbar .select { max-width: none; width: 100%; }
 }
+
+/* Creators: what is working for them right now, then one line per creator */
+.working { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) { .working { grid-template-columns: minmax(0, 1fr); } }
+.working-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.working-card .title { color: var(--ink); text-decoration: none; font-weight: 600; line-height: 1.3; }
+.creator-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; min-width: 0; }
+.creator-line:last-child { border-bottom: 0; }
+.creator-line:hover { background: var(--surface-2); }
+.creator-pic { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; object-fit: cover; background: var(--accent-soft); color: var(--ink-2); font-weight: 700; }
+.creator-text { display: flex; flex-direction: column; min-width: 0; }
+.creator-name { font-weight: 600; }

@@ -1182,7 +1182,7 @@ describe("Copy names only places that exist", () => {
   it("never sends the owner to Home, the Ideas board or a Suggested tab", async () => {
     const { readFileSync, readdirSync } = await import("node:fs");
     const files = readdirSync("src/pages").filter((f) => f.endsWith(".tsx")).map((f) => `src/pages/${f}`);
-    const stale = [/Home shows/, /<h1>Home<\/h1>/, /on the Ideas board/, /See them in Suggested/];
+    const stale = [/Home shows/, /<h1>Home<\/h1>/, /on the Ideas board/, /See them in Suggested/, /#\/research\/channels/, /channels you watch/i];
     const found = files.flatMap((f) => stale.filter((re) => re.test(readFileSync(f, "utf8"))).map((re) => `${f} ${re}`));
     expect(found).toEqual([]);
   });

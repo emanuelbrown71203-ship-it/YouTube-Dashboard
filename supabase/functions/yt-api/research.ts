@@ -6,7 +6,7 @@ import {
   HttpError, mapLimit, openApi, playlistFor, searchChannelIds, searchVideoIds, SEARCH_COST, type Sql,
 } from "./google.ts";
 import {
-  ageDays, analyzeKeyword, ideaQuery, isBreakout, isEnglish, judgeByWords, type MarketVideo, minOutlierViews, type Match, normalizeKeyword, type OutlierItem,
+  ageDays, analyzeKeyword, ideaQuery, isBreakout, MAX_CREATORS, isEnglish, judgeByWords, type MarketVideo, minOutlierViews, type Match, normalizeKeyword, type OutlierItem,
   type PublicChannel, type PublicVideo, type RecentUpload, scoreOutlier, sortOutliers, summariseMarket, typicalViews,
 } from "./scoring.ts";
 import { aiReady, ask, explainVideo } from "./growth.ts";
@@ -16,7 +16,7 @@ const BASELINE_TTL_MS = 7 * 86_400_000;
 const MAX_CHANNELS_PER_RUN = 40;
 /** YouTube's Gaming category. */
 const GAMING = "20";
-export const MAX_WATCHED = 50;
+export const MAX_WATCHED = MAX_CREATORS;
 const DAY_MS = 86_400_000;
 
 type Format = "short" | "long";

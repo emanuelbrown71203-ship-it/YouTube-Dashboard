@@ -638,6 +638,8 @@ export function textKey(text: string): string {
 
 /** A creator's hit: at least twice their usual in that format, over the views floor, from the last 180 days. */
 export const CREATOR_HIT = { min: 2, days: 180 } as const;
+/** How many creators the owner can follow on the Creators tab. */
+export const MAX_CREATORS = 50;
 /** How many of a creator's newest uploads their page shows in each format. */
 export const CREATOR_LATEST = 10;
 

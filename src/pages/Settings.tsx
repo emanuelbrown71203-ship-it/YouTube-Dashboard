@@ -12,7 +12,7 @@ import type { SyncRun } from "../lib/types.ts";
 
 const STEP_LABEL: Record<string, string> = {
   channel: "Channel", videos: "Uploads", daily: "Daily numbers", formats: "Numbers by format", video_analytics: "Per-video numbers",
-  recent_uploads: "New uploads day by day", reports: "Breakdowns", traffic: "Where views came from", watched_channels: "Channels you watch",
+  recent_uploads: "New uploads day by day", reports: "Breakdowns", traffic: "Where views came from", watched_channels: "Creators you follow", creator_videos: "What creators' videos are about",
 };
 const SOURCE_LABEL: Record<string, string> = { cron: "Automatic", manual: "You pressed Sync", connect: "First sync", seed: "Starting snapshot" };
 
