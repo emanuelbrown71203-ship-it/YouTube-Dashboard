@@ -357,9 +357,9 @@ free and the owner has said to use them whenever a score needs them.
   added, never by hand; one the video moved past is "skipped", not done;
   the order inside each part matches `nextStep`, so the plan and Making now
   agree. Tapping any part of a page (or its Write or Edit button) opens a
-  box as tall as the writing, and Save keeps it (`PaperText`); boxes tick
-  and save without opening it; turning the page with unsaved writing asks
-  first. Swipe or the arrow keys turn the page too (back from a video's
+  box as tall as the writing, which saves as they type (`PaperText`), and
+  Done closes it; boxes tick and save without opening it; turning the page
+  saves what was just typed and never asks. Swipe or the arrow keys turn the page too (back from a video's
   first page goes to the start of the one before). Contents is a side
   panel (full screen on a phone): each chapter opens to its videos, a box
   finds one by any of its words (`tocMatches`), and New idea is at the
@@ -512,6 +512,30 @@ free and the owner has said to use them whenever a score needs them.
   one line on a phone. Put a new page in the place it belongs; when it fits
   none of them, give it a section of its own. Never tuck it under whichever
   section is handy.
+- **Everything the owner writes saves itself.** They kept typing, forgetting
+  to hit Save, and finding it gone on another device; they asked for it to
+  save "like a Google file does". Every box and editor (the notebook, the
+  idea editor, goals, tests, lines, templates, scripts, the note on a
+  thumbnail reference) saves a second after they stop typing, and at once
+  when it closes, the page turns or the app goes to the background. The
+  button is "Done", never "Save", there is no Cancel, and a small line
+  says "Saving…", "Saved" or "Not saved yet. Trying again…" (`SaveStatus`),
+  with no toast. How it works: `Autosaver` in `src/lib/autosave.ts` (sends
+  only the fields that changed, one save at a time, retries every 5
+  seconds), used through `useAutosave` and `useAutosaveForm` in
+  `src/components/autosave.tsx`, writing with `saveFields` in
+  `src/lib/api.ts`. Each unsaved field is also kept on the device
+  (`yt-unsaved:` in localStorage) and goes up when the app next opens or
+  the connection returns, unless newer text was saved elsewhere first. A
+  new idea becomes a row once it has a title (a goal once it has a number
+  or a name, a test once it has a video and what, a template or script once
+  it has a name and a body): made once, and never from a filled-in form
+  the owner did not touch. A title, a line, a template or a script is never
+  saved empty and a half-typed link is held back: the line says why, and
+  closing asks. A save updates the list on screen instead of fetching it
+  again (they watch the Supabase quota); the list refreshes once on
+  closing. Settings, the quick-add boxes and the swings keep their buttons.
+  Give any new writing box the same.
 - **Claude never writes in the owner's boxes.** Everything an AI helper or
   Claude writes for an idea or a goal (the script starter, the intro maker, the title helper,
   "Draft a plan", a kept suggestion's pitch and titles, the connector) is
