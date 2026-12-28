@@ -268,7 +268,7 @@ export function FollowUpsWaiting() {
           </div>
         );
       })}
-      <div><a href="#/ideas/suggested">See them in Suggested</a></div>
+      <div><a href="#/ideas/suggested">See Claude's new ideas</a></div>
     </div>
   );
 }

@@ -29,7 +29,7 @@ export function RhythmSettings() {
     try {
       await setRhythm(format, value === "" ? null : Number(value));
       await queryClient.invalidateQueries({ queryKey: rhythmKey });
-      toast(value === "" ? "Target switched off." : "Target saved. Home shows how you are doing against it.");
+      toast(value === "" ? "Target switched off." : "Target saved. Today shows how you are doing against it.");
     } catch (err) {
       toast(err instanceof Error ? err.message : "The target could not be saved. Try again.", { error: true });
     }
@@ -38,7 +38,7 @@ export function RhythmSettings() {
     <div className="section" style={{ marginTop: 20 }}>
       <div className="section-head"><h2>Upload rhythm</h2></div>
       <p className="soft" style={{ margin: "0 0 10px", maxWidth: "70ch" }}>
-        How often you want to post each kind of video. Home shows how long it has been against it.
+        How often you want to post each kind of video. Today shows how long it has been against it.
       </p>
       <div className="panel">
         {FORMATS.map((f) => {

@@ -1120,7 +1120,7 @@ export function Planner() {
           ))}
           <div className="field">
             <span>Ideas without a date</span>
-            {unplanned.length === 0 ? <small>Every idea already has a date. Add a new one on the Ideas board.</small> : (
+            {unplanned.length === 0 ? <small>Every idea already has a date. Add a new one above.</small> : (
               <div className="stack" style={{ gap: 4 }}>
                 {unplanned.slice(0, 30).map((i) => (
                   <button key={i.id} type="button" className="btn clip" style={{ justifyContent: "flex-start", textAlign: "left" }} onClick={() => void plan(i.id, picking)}>

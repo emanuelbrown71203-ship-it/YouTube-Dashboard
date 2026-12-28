@@ -100,19 +100,20 @@ export function MakingNow({ where }: { where: "home" | "ideas" }) {
           </div>
         </div>
       ) : (
-        <div className="making-list">
-          {where === "ideas" ? list.map((idea) => card(idea, true)) : (
-            <>
-              {card(list[0], false)}
-              {/* Today shows the video due soonest; the others wait a tap away. */}
-              {list.length > 1 ? (
-                <Fold title="Other videos" summary={`${list.length - 1} more`} rememberAs="yt-today-others">
-                  <div className="making-list">{list.slice(1).map((idea) => card(idea, true))}</div>
-                </Fold>
-              ) : null}
-            </>
-          )}
-        </div>
+        <>
+          <div className="making-list">
+            {where === "ideas" ? list.map((idea) => card(idea, true)) : card(list[0], false)}
+          </div>
+          {/* Today shows the video due soonest; the others wait a tap away, under the whole section, not
+              in a grid cell beside the first video. */}
+          {where === "home" && list.length > 1 ? (
+            <div style={{ marginTop: 10 }}>
+              <Fold title="Other videos" summary={`${list.length - 1} more`} rememberAs="yt-today-others">
+                <div className="making-list">{list.slice(1).map((idea) => card(idea, true))}</div>
+              </Fold>
+            </div>
+          ) : null}
+        </>
       )}
     </section>
   );

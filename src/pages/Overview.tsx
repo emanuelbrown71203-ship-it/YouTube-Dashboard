@@ -82,7 +82,7 @@ export function Overview({ view }: { view: "home" | "stats" }) {
   if (home && checkin.open) {
     return (
       <>
-        <div className="page-head"><h1>Home</h1></div>
+        <div className="page-head"><h1>Today</h1></div>
         <DailyCheckIn onStart={() => { checkin.start(); window.scrollTo(0, 0); }} />
       </>
     );
